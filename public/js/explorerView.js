@@ -98,7 +98,7 @@ function renderStarMap(stage) {
       <section class="px-panel starmap-order-panel">
         <div class="gen-subhead">
           <span>择入界令符</span>
-          <small>分神压境入界 · 修一世浓缩仙途</small>
+          <small>押金随所选界催熟池浮动 · 分神压境修一世</small>
         </div>
         <div class="token-grid">
           <button type="button" class="token-card ${st.explorerTokenMode === 'raider' ? 'is-active' : ''}" data-pick-token="raider">

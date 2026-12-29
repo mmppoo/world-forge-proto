@@ -212,9 +212,34 @@ function runYidaoBenchmarks() {
   // 第 2 回合消耗唯一 1 次拆招 → 拆招归 0 后第 3 回合仍必须停住，绝不黑箱自动跳完！
   st = sess.decide('counter_guard');
   const pausedAfterZeroInterventions = Boolean(!st.finished && st.waitingForInput && st.round === 3 && st.prompt.interventionsLeft === 0);
-  // 再测试一键自动打完
+  // 模拟真实人类思考超过 budgetMs 后再点「一键自动打完」：绝不得因开窗时间超时提前判胜，必须打到真分生死或第20合！
+  const slowSess = createYidaoSession({
+    specA: buildFighterSpec({ id: 'P2', name: '慢思道友', styleId: 'sword_rush', interventions: 2 }),
+    specB: buildFighterSpec({ id: 'G2', name: '守界老祖', styleId: 'blood_frenzy', slots: ['basic', 'law_2', 'break', 'guard'], feintSlot: 1, feintTell: 'shield' }),
+    seed: 'interactive-slow-human-autofinish',
+    interactive: true,
+    keepLog: true,
+    budgetMs: 5,
+  });
+  slowSess.step();
+  slowSess.decide('keep');
+  const waitUntil = Date.now() + 20;
+  while (Date.now() < waitUntil) { /* 模拟玩家看战报思考 20ms > budgetMs(5ms) */ }
+  const slowAutoEnd = slowSess.autoFinish();
+  const slowAutoFinishTrueKo = Boolean(
+    slowAutoEnd.finished &&
+    !slowAutoEnd.budgetExceeded &&
+    (slowAutoEnd.A.hp === 0 || slowAutoEnd.B.hp === 0 || slowAutoEnd.rounds >= 20)
+  );
+  // 再测试普通一键自动打完
   const autoEnd = sess.autoFinish();
-  const autoFinishOk = Boolean(autoEnd.finished && autoEnd.review.length === 3);
+  const autoFinishOk = Boolean(
+    autoEnd.finished &&
+    !autoEnd.budgetExceeded &&
+    (autoEnd.A.hp === 0 || autoEnd.B.hp === 0 || autoEnd.rounds >= 20) &&
+    autoEnd.review.length === 3 &&
+    slowAutoFinishTrueKo
+  );
   const interactivePassed = Boolean(pausedRound1 && dualTracksOk && noLeak && pausedRound2 && pausedAfterZeroInterventions && autoFinishOk);
 
   return {

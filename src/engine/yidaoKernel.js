@@ -1157,8 +1157,9 @@ export function createYidaoSession(config) {
     if (finished) return buildResult();
     if (pendingDecision) return { finished: false, waitingForInput: true, round, prompt: pendingDecision, lastRoundLog };
 
+    const stepStart = Date.now();
     while (!finished) {
-      if (!interactiveMode && budgetMs > 0 && Date.now() - startTime > budgetMs) {
+      if (!interactiveMode && budgetMs > 0 && Date.now() - stepStart > budgetMs) {
         budgetExceeded = true;
         return finishFight();
       }
@@ -1223,7 +1224,7 @@ export function createYidaoSession(config) {
     if (finished) return buildResult();
     interactiveMode = false;
     if (pendingDecision) {
-      const { planA, planB } = roundState;
+      const { planA, planB, logBefore } = roundState;
       const hasTellB = Boolean(!planB.skippedByFreeze && planB.tellKind && planB.tellKind !== 'none' && planB.tellKind !== 'strike');
       const autoA = hasTellB && A.interventionsLeft > 0
         ? chooseAutoIntervention(pendingDecision, autoIntelligenceA, rng)
@@ -1234,6 +1235,7 @@ export function createYidaoSession(config) {
         ? chooseAutoIntervention(buildPublicPromptView(B, A, planA, round, planB), autoIntelligenceB, rng)
         : 'keep';
       const endRes = completeCurrentRound(autoA, choiceByB);
+      lastRoundLog = log.slice(logBefore);
       if (endRes) return endRes;
     }
     return step();
