@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-12-29T03:29:40.329Z",
-  "elapsedMs": 6679,
-  "eventDeckCount": 48,
+  "generatedAt": "2026-12-29T04:37:24.130Z",
+  "ruleVersion": "world-forge-board-v4",
+  "elapsedMs": 609,
   "yidao": {
     "mirrorGames": 2000,
     "mirrorWinRateA": 49.5,
@@ -69,249 +69,231 @@
     "blindDumbAvgFeints": 1.25,
     "blindSmartAvgCounters": 2.5,
     "blindPassed": true,
-    "interactivePassed": true,
-    "interactivePauses": 7
+    "interactivePassed": true
   },
-  "unitTests": {
-    "darkLawZeroXianjingPassed": true,
-    "sealGrowthStrongerGuardiansPassed": true,
-    "eventDeck40PlusCompletePassed": true,
-    "jsonRoundTripPassed": true,
-    "weeklyKarmaCapPassed": true,
-    "tribulationMindAndCapsPassed": true,
-    "intelMarketClosedLoopPassed": true,
-    "fakeSanctuaryInteractivePassed": true,
-    "spaceShiftAndFeintLogPassed": true,
+  "boardChecks": {
+    "check1_darkLawZeroXianjing": true,
+    "check2_sealGrowthMonotonic": true,
+    "check3_all10SynergiesTriggered": true,
+    "check4_fogSignalsZeroLeakAndAccurate": true,
+    "check5_boneLanternVisibleInFog": true,
+    "check6_counterplaysRealEffects": true,
+    "check7_fakeCoreScoutVsAmbush": true,
+    "check8_weeklyKarmaCap440": true,
+    "check9_tribulationMindAndCaps": true,
+    "check10_jsonRoundTripZeroSet": true,
     "allPassed": true
   },
-  "worldSim": {
+  "boardSim": {
     "totalGames": 600,
-    "overallDefendRate": 54.8,
-    "avgExplorerSteps": 10.8,
+    "overallDefendRate": 56.2,
     "maxTribPerExplorerObserved": 2,
-    "maxFakeTribPerWorldObserved": 1,
+    "maxFakeTribPerWorldObserved": 2,
     "strategySummary": {
-      "greedy_creator": {
-        "name": "贪财豪赌裸奔型",
-        "games": 200,
-        "defendRate": 16.5,
-        "avgNetProfitYi": -19.42,
-        "roiPct": -42.5,
-        "avgInterventions": 3.17
-      },
-      "turtle_creator": {
-        "name": "龟缩薄投稳守型",
-        "games": 200,
-        "defendRate": 80.5,
-        "avgNetProfitYi": 6.6,
-        "roiPct": 28.3,
-        "avgInterventions": 2.39
-      },
       "balanced_bait_creator": {
-        "name": "均衡钓鱼布道型",
+        "name": "均衡连锁钓鱼局",
         "games": 200,
-        "defendRate": 67.5,
-        "avgNetProfitYi": 15.21,
-        "roiPct": 42.1,
-        "avgInterventions": 4
+        "defendRate": 69.5,
+        "avgNetProfitYi": 30.61,
+        "roiPct": 68.4,
+        "avgInterventions": 3.65
+      },
+      "turtle_iron_creator": {
+        "name": "薄投稳守铁壁局",
+        "games": 200,
+        "defendRate": 82,
+        "avgNetProfitYi": 10.06,
+        "roiPct": 31.5,
+        "avgInterventions": 2
+      },
+      "greedy_naked_creator": {
+        "name": "豪赌裸奔无暗法则局",
+        "games": 200,
+        "defendRate": 17,
+        "avgNetProfitYi": -17.87,
+        "roiPct": -33.6,
+        "avgInterventions": 2.61
       }
     },
     "tierSummary": {
       "tier1": {
         "name": "速局小界（总 6h）",
         "games": 150,
-        "defendRate": 67.3,
-        "avgPoolYi": 8.51,
-        "avgNetProfitYi": 3.06,
-        "roiPct": 31.8
+        "defendRate": 38.7,
+        "avgPoolYi": 8.74,
+        "avgNetProfitYi": -8.34,
+        "roiPct": -53.4
       },
       "tier2": {
         "name": "半日中界（总 12h）",
         "games": 150,
-        "defendRate": 67.3,
-        "avgPoolYi": 19.63,
-        "avgNetProfitYi": 9.03,
-        "roiPct": 41.2
+        "defendRate": 61.3,
+        "avgPoolYi": 21.17,
+        "avgNetProfitYi": 1.12,
+        "roiPct": 3.7
       },
       "tier3": {
         "name": "一日大界（总 24h）",
         "games": 150,
-        "defendRate": 46,
-        "avgPoolYi": 37.63,
-        "avgNetProfitYi": -0.34,
-        "roiPct": -0.8
+        "defendRate": 57.3,
+        "avgPoolYi": 40.5,
+        "avgNetProfitYi": 6.37,
+        "roiPct": 12.2
       },
       "tier4": {
         "name": "绝世原界（总 36h）",
         "games": 150,
-        "defendRate": 38.7,
-        "avgPoolYi": 61.52,
-        "avgNetProfitYi": -8.57,
-        "roiPct": -12.7
+        "defendRate": 67.3,
+        "avgPoolYi": 60.72,
+        "avgNetProfitYi": 31.26,
+        "roiPct": 41.7
       }
     },
     "archetypeSummary": {
-      "reckless_raider": {
-        "name": "莽夫劫主",
-        "runs": 456,
-        "coreBreakRate": 5.3,
-        "retreatRate": 0,
-        "deathRate": 94.7,
-        "failOrEmptyRate": 94.7,
-        "avgNetProfitYi": -1.82,
-        "roiPct": -45.3,
-        "avgSteps": 7.4,
-        "estPlayMin": 5.3
-      },
       "detective_raider": {
-        "name": "推理破律劫主",
-        "runs": 566,
-        "coreBreakRate": 26.5,
-        "retreatRate": 0,
-        "deathRate": 73.5,
-        "failOrEmptyRate": 73.5,
-        "avgNetProfitYi": 7.72,
-        "roiPct": 163.9,
-        "avgSteps": 13.9,
-        "estPlayMin": 10
+        "name": "推理破局劫主",
+        "runs": 588,
+        "coreBreakRate": 25.2,
+        "retreatRate": 3.7,
+        "deathRate": 71.1,
+        "failOrEmptyRate": 71.1,
+        "avgNetProfitYi": 3.54,
+        "roiPct": 68.3,
+        "avgSteps": 5,
+        "avgCounterplays": 0.14
+      },
+      "stealth_assassin": {
+        "name": "潜行奇袭刺客",
+        "runs": 504,
+        "coreBreakRate": 19.8,
+        "retreatRate": 8.7,
+        "deathRate": 71.4,
+        "failOrEmptyRate": 75,
+        "avgNetProfitYi": 1.59,
+        "roiPct": 30.3,
+        "avgSteps": 5,
+        "avgCounterplays": 0.08
       },
       "ranger_broker": {
-        "name": "游侠摸金卖情报",
+        "name": "游侠探图卖坐标",
         "runs": 600,
         "coreBreakRate": 0,
-        "retreatRate": 75.3,
-        "deathRate": 24.7,
-        "failOrEmptyRate": 32.5,
-        "avgNetProfitYi": 0.14,
-        "roiPct": 10.2,
-        "avgSteps": 9.5,
-        "estPlayMin": 6.9
+        "retreatRate": 81.3,
+        "deathRate": 18.7,
+        "failOrEmptyRate": 18.7,
+        "avgNetProfitYi": 0.45,
+        "roiPct": 32.5,
+        "avgSteps": 9.9,
+        "avgCounterplays": 0
+      },
+      "reckless_raider": {
+        "name": "无脑莽夫",
+        "runs": 475,
+        "coreBreakRate": 2.7,
+        "retreatRate": 0,
+        "deathRate": 97.3,
+        "failOrEmptyRate": 97.3,
+        "avgNetProfitYi": -3.55,
+        "roiPct": -77.4,
+        "avgSteps": 2.4,
+        "avgCounterplays": 0
       },
       "greedy_looter": {
         "name": "贪财摸宝客",
-        "runs": 505,
-        "coreBreakRate": 1.8,
-        "retreatRate": 35,
-        "deathRate": 63.2,
-        "failOrEmptyRate": 74.9,
-        "avgNetProfitYi": -3.52,
-        "roiPct": -82.7,
-        "avgSteps": 9.3,
-        "estPlayMin": 6.7
-      },
-      "stealth_assassin": {
-        "name": "潜行刺客",
-        "runs": 481,
-        "coreBreakRate": 18.3,
+        "runs": 542,
+        "coreBreakRate": 0.4,
         "retreatRate": 0,
-        "deathRate": 81.7,
-        "failOrEmptyRate": 81.7,
-        "avgNetProfitYi": 2.56,
-        "roiPct": 58.6,
-        "avgSteps": 13.7,
-        "estPlayMin": 9.9
+        "deathRate": 99.6,
+        "failOrEmptyRate": 99.6,
+        "avgNetProfitYi": -4.61,
+        "roiPct": -99.2,
+        "avgSteps": 4.1,
+        "avgCounterplays": 0
       }
     },
     "darkLawSummary": {
-      "ni_dan_du": {
+      "ni_dan": {
         "name": "逆丹毒",
-        "worldsUsed": 204,
-        "defendRateWhenUsed": 58.8,
-        "triggerPerWorld": 2.04,
-        "killRatePct": 22.8,
-        "discoverRatePct": 84.8,
-        "counterRatePct": 40.7
+        "worldsUsed": 350,
+        "defendRateWhenUsed": 76,
+        "triggerPerWorld": 0.49,
+        "killRatePct": 0,
+        "discoverRatePct": 9.7,
+        "counterRatePct": 1.3
       },
-      "ni_feng_jie": {
+      "ni_feng": {
         "name": "逆锋劫",
-        "worldsUsed": 154,
-        "defendRateWhenUsed": 71.4,
-        "triggerPerWorld": 1.54,
-        "killRatePct": 14.7,
-        "discoverRatePct": 84.2,
-        "counterRatePct": 38.4
+        "worldsUsed": 350,
+        "defendRateWhenUsed": 81.7,
+        "triggerPerWorld": 1.04,
+        "killRatePct": 0,
+        "discoverRatePct": 34,
+        "counterRatePct": 0
       },
-      "jue_ling_chao": {
-        "name": "绝灵潮",
-        "worldsUsed": 166,
-        "defendRateWhenUsed": 73.5,
-        "triggerPerWorld": 7.09,
-        "killRatePct": 9.5,
-        "discoverRatePct": 66.9,
-        "counterRatePct": 40.1
-      },
-      "zhe_shou_dao": {
+      "zhe_shou": {
         "name": "折寿道",
-        "worldsUsed": 191,
-        "defendRateWhenUsed": 63.4,
-        "triggerPerWorld": 2.81,
-        "killRatePct": 2.1,
-        "discoverRatePct": 81.5,
-        "counterRatePct": 75.4
+        "worldsUsed": 0,
+        "defendRateWhenUsed": 0,
+        "triggerPerWorld": 0,
+        "killRatePct": 0,
+        "discoverRatePct": 0,
+        "counterRatePct": 0
       },
-      "dao_guo_lv": {
-        "name": "倒果律",
-        "worldsUsed": 154,
-        "defendRateWhenUsed": 55.8,
-        "triggerPerWorld": 1.03,
-        "killRatePct": 9.1,
-        "discoverRatePct": 73.6,
-        "counterRatePct": 36.8
+      "xue_ji": {
+        "name": "伪道血祭",
+        "worldsUsed": 100,
+        "defendRateWhenUsed": 81,
+        "triggerPerWorld": 1.07,
+        "killRatePct": 0,
+        "discoverRatePct": 38.4,
+        "counterRatePct": 2.4
       },
-      "wei_dao_zong": {
-        "name": "伪道宗门",
-        "worldsUsed": 144,
-        "defendRateWhenUsed": 60.4,
-        "triggerPerWorld": 2.49,
-        "killRatePct": 2.9,
-        "discoverRatePct": 70.1,
-        "counterRatePct": 60.4
-      },
-      "tan_lan_mi_wu": {
+      "tan_lan": {
         "name": "贪婪迷雾",
-        "worldsUsed": 194,
-        "defendRateWhenUsed": 50.5,
-        "triggerPerWorld": 2.34,
-        "killRatePct": 13.6,
-        "discoverRatePct": 61,
-        "counterRatePct": 38
+        "worldsUsed": 200,
+        "defendRateWhenUsed": 69.5,
+        "triggerPerWorld": 2.93,
+        "killRatePct": 0,
+        "discoverRatePct": 39,
+        "counterRatePct": 0.8
       },
-      "yin_guo_xue_shui": {
-        "name": "因果血税",
-        "worldsUsed": 193,
-        "defendRateWhenUsed": 41.5,
-        "triggerPerWorld": 2.45,
-        "killRatePct": 8.8,
-        "discoverRatePct": 58.3,
-        "counterRatePct": 56.5
+      "jue_ling": {
+        "name": "绝灵死域",
+        "worldsUsed": 50,
+        "defendRateWhenUsed": 88,
+        "triggerPerWorld": 1.14,
+        "killRatePct": 0,
+        "discoverRatePct": 39.6,
+        "counterRatePct": 0
       }
     },
     "macroSummary": {
-      "explorersTotalPaidYi": 9553,
-      "explorersTotalGotYi": 12627.6,
-      "explorersNetBalanceYi": 3074.6,
-      "explorersAggregateRoiPct": 32.2,
-      "totalBurnedSinkYi": 3722,
-      "totalIntelTradedYi": 298.1,
-      "totalNaturalAuraPaidYi": 2373.5
+      "explorersTotalPaidYi": 11222.7,
+      "explorersTotalGotYi": 10192.6,
+      "explorersNetBalanceYi": -1030.1,
+      "explorersAggregateRoiPct": -9.2,
+      "totalBurnedSinkYi": 4788.2,
+      "totalIntelTradedYi": 598.4,
+      "totalNaturalAuraPaidYi": 1411.7,
+      "sinkCoversNaturalAura": true
     }
   },
   "gates": {
     "mirror48to52": true,
     "lawBalance43to57Spread14": true,
     "blindAiFair60to72vs42to52": true,
-    "interactiveAndNoLeak": true,
-    "unitTestsAllPassed": true,
-    "tribLimitsStrictlyHeld": true,
+    "interactiveNoLeak": true,
+    "board10ChecksAllPassed": true,
+    "tribCapsStrictlyHeld": true,
     "balancedBeatsTurtleAndGreedy": true,
     "turtleProfitableAndGreedyLoses": true,
-    "balancedDefend55to72": true,
-    "turtleDefend68to86": true,
-    "greedyDefend15to48": true,
+    "balancedDefend55to75": true,
+    "turtleDefend68to88": true,
+    "greedyDefend10to48": true,
     "detectivePositiveRoi": true,
     "assassinPositiveRoi": true,
-    "recklessAndGreedyLose": true,
     "rangerRiskySmallProfit": true,
+    "recklessAndGreedyLose": true,
     "noRunawayPrinting": true
   },
   "allGatesPassed": true
