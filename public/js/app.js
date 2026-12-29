@@ -1,5 +1,5 @@
 /**
- * 《这仙我修定了》造世界 + 弈道盘双视角沙盒 · 主入口（app.js）
+ * 《这仙我修定了》造世界 + 弈道盘 V2（引擎 v3）双视角沙盒 · 主入口（app.js）
  */
 import {
   createFreshState,
@@ -21,16 +21,17 @@ function applyTheme() {
 
 function renderTopBar() {
   const topBar = document.getElementById('top-bar');
-  const activeWorldBadge = state.activeWorld ? `· ${state.activeWorld.name}` : '· 待辟新界';
-  const runBadge = state.playerRun ? '· 界内试炼中' : '· 3 座活界';
+  const activeWorldBadge = state.activeWorld ? `· ${state.activeWorld.name}` : '· 开天立界台';
+  const worldCount = (state.activeWorld ? 1 : 0) + (state.aiWorlds?.length || 0);
+  const runBadge = state.playerRun ? '· 异界历练中' : `· ${worldCount} 座活界`;
 
   topBar.innerHTML = `
     <div class="top-bar-row">
       <div class="brand-block">
         <span class="brand-seal">道</span>
         <div class="brand-title-wrap">
-          <h1 class="brand-title">造世界 · 弈道盘沙盒</h1>
-          <div class="brand-sub">《这仙我修定了》超脱终局双视角独立试玩原型</div>
+          <h1 class="brand-title">造世界 · 弈道盘双视角沙盒</h1>
+          <div class="brand-sub">《这仙我修定了》超脱辟界 × 48 幕异界奇遇 × 4 招手打弈道盘</div>
         </div>
       </div>
       <div class="top-tools">
@@ -45,11 +46,11 @@ function renderTopBar() {
 
     <nav class="view-tabs" aria-label="沙盒视角切换">
       <button type="button" class="view-tab ${state.tab === 'creator' ? 'active' : ''}" data-tab="creator">
-        <span class="tab-main">造物主 · 守界</span>
+        <span class="tab-main">造物主 · 活界</span>
         <span class="tab-sub">${escapeHtml(activeWorldBadge)}</span>
       </button>
       <button type="button" class="view-tab ${state.tab === 'explorer' ? 'active' : ''}" data-tab="explorer">
-        <span class="tab-main">降临者 · 星图</span>
+        <span class="tab-main">降临者 · 异界</span>
         <span class="tab-sub">${escapeHtml(runBadge)}</span>
       </button>
       <button type="button" class="view-tab ${state.tab === 'sandbox' ? 'active' : ''}" data-tab="sandbox">
@@ -74,8 +75,8 @@ function renderTopBar() {
 
   topBar.querySelector('[data-top="reset-all"]')?.addEventListener('click', () => {
     openConfirmDialog({
-      title: '重置超脱家底与沙盒状态',
-      body: '将恢复超脱初始家底（35 亿仙晶、300 万星砂、10 万道韵等九大资粮）、清空当前世界并重新生成诸天异界星图，是否确认？',
+      title: '重置超脱家底与诸天沙盒',
+      body: '将恢复超脱初始 9 大资粮家底、清空当前世界并重新生成诸天活世界星图，是否确认？',
       confirmText: '确认重置家底',
       cancelText: '再留片刻',
       danger: true,
@@ -85,7 +86,7 @@ function renderTopBar() {
         const fresh = createFreshState();
         Object.keys(state).forEach((k) => delete state[k]);
         Object.assign(state, fresh, { simReport: prevReport, theme: prevTheme });
-        showToast('已重置超脱初始家底与诸天星图！');
+        showToast('已重置超脱家底与诸天活世界星图！');
         commit();
       },
     });

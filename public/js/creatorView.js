@@ -1,102 +1,450 @@
 /**
- * 视图一：【造物主 · 开天守界】（creatorView.js）
- * 涵盖：家底总览条、开天立界向导（零 <select>）、创世 3 天启抉择、守界实况控制台、
- * 一键投放机器人、天道干预（含手打弈道盘化身截杀）、萃取/破核结算与《毁灭界碑》。
+ * 视图一：【造物主 · 开天立界台】与【活世界全景 & 天道实况镜】（creatorView.js）
+ * 严格驱动引擎 v3：
+ * - 4 步一眼懂开天立界台（4 档封门养界时长 × 5 档精细投入 + 单项稀缺加注 + 实时推演对照看板 + 0 仙晶纯稀缺暗法则 + 假圣地死局 & 极简 4 招化身）
+ * - 活世界全景（三段进度钟、五域地貌图谱、三位本土老祖肉眼可见破境成长、封门 3 次点名活人天道抉择、《创世纪年录》、天道实况直播镜、震撼炼界萃取与界心失守结算大屏、《永寂界碑》）
  */
 import {
+  COMMON_RESOURCE_KEYS,
+  COMBAT_STYLES,
+  COMBAT_STYLE_BY_ID,
   DARK_LAWS,
   DARK_LAW_BY_ID,
-  LAW_BY_ID,
-  LAWS,
+  INVEST_TIERS,
+  RARE_RESOURCE_KEYS,
   RESOURCE_KEYS,
   RESOURCE_META,
   WORLD_TIERS,
-  WORLD_TIER_BY_ID,
   addBundles,
   bundleValueYi,
   canAfford,
   darkLawCost,
   resolveTierInvest,
 } from '../../src/engine/laws.js';
-import { FORMS, MOVES, TACTIC_DO, TACTIC_WHEN } from '../../src/engine/yidaoKernel.js';
+import { DARK_LAW_LORE } from '../../src/engine/worldLore.js';
+import { SIMPLE_MOVE_IDS, MOVES } from '../../src/engine/yidaoKernel.js';
 import {
-  GENESIS_CHOICES,
+  LOCAL_STAGES,
   advanceClock,
   applyGenesisChoice,
+  buyIntelListing,
   commitAmbushBattle,
   createWorld,
   creatorIntervene,
-  dropSleepShield,
   enterWorld,
-  getRaceBoard,
   postIntelListing,
   prepareAmbushBattle,
   stepExplorer,
 } from '../../src/engine/worldSim.js';
 import {
-  EXPLORER_ARCHETYPES,
   EXPLORER_ARCHETYPE_IDS,
   buildBotExplorerConfig,
   decideExplorerAction,
 } from '../../src/engine/bots.js';
 import {
-  AVATAR_PRESETS,
   EXPLORER_STATUS_LABEL,
   PHASE_LABEL,
   TELL_KIND_LABEL,
+  createInitialWizard,
   escapeHtml,
   fmtResource,
   fmtSignedYi,
   fmtYi,
-  investPresetToRatio,
   moveDisplayName,
+  openConfirmDialog,
   randomWorldName,
   showToast,
 } from './state.js';
 import { openYidaoModal } from './yidaoModal.js';
 
-const MOVE_CHOICES = ['basic', 'guard', 'break', 'step', 'heal', 'law_1', 'law_2'];
-const FEINT_TELLS = ['heavy', 'shield', 'control', 'heal'];
-const TACTIC_WHEN_KEYS = Object.keys(TACTIC_WHEN);
-const TACTIC_DO_KEYS = Object.keys(TACTIC_DO);
-const RARE_KEYS = new Set(['qihun', 'yiliaos', 'reincarnation', 'origin']);
+const RARE_BOOST_STEP = {
+  qihun: 5,
+  hai_mat: 8,
+  reincarnation: 30,
+  world_origin: 15,
+};
 
-function getGoldenWindowOptions(tier) {
-  if (tier.clockClass === 'fast') {
-    return [
-      { start: 3, label: '3h ~ 7h（早战窗）' },
-      { start: 5, label: '5h ~ 9h（中段窗）' },
-      { start: 7, label: '7h ~ 11h（晚间黄金窗）' },
-    ];
-  }
-  return [
-    { start: 10, label: '10h ~ 14h（午后窗）' },
-    { start: 14, label: '14h ~ 18h（傍晚窗）' },
-    { start: 17, label: '17h ~ 21h（晚间黄金窗）' },
-  ];
-}
+const FEINT_TELL_OPTIONS = [
+  { id: 'heavy', label: '假装蓄力重手' },
+  { id: 'shield', label: '假装凝盾守势' },
+  { id: 'control', label: '假装诡谲控场' },
+  { id: 'heal', label: '假装运功回元' },
+];
 
-function renderAssetBanner(creator) {
+/** 顶部超脱家底总览条（9 项真实资源 + 道果道位 + 司命殿周上限） */
+function renderCreatorAssetsCard(creator) {
   const auth = creator.harvestAuthority;
   const karmaPct = Math.min(100, Math.round((creator.weeklyKarmaHarvested / Math.max(1, auth.weeklyKarmaCap)) * 100));
   return `
-    <section class="scroll-card highlight asset-banner">
-      <div class="dao-title-row">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <span class="dao-seal-badge">${escapeHtml(creator.title)}</span>
-          <span class="seal-tag jade">${escapeHtml(auth.hallName)} · 周收割 ${creator.weeklyKarmaHarvested}/${auth.weeklyKarmaCap}</span>
-          ${creator.eraKarmaBank > 0 ? `<span class="seal-tag azure">待折算业力 ${creator.eraKarmaBank}</span>` : ''}
+    <section class="scroll-card gold-card">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">${escapeHtml(creator.name)} · 超脱家底与道位</h2>
+          <div class="muted">执掌${escapeHtml(auth.hallName)} · 已炼 ${creator.stats.extracted} 界 · 失守 ${creator.stats.plundered} 界 · 永寂界碑 ${creator.destroyedSteles.length} 座</div>
         </div>
-        <span class="muted">已立界 ${creator.stats.created} · 萃取 ${creator.stats.extracted} · 失守 ${creator.stats.plundered}</span>
+        <span class="seal-tag gold">${escapeHtml(creator.title)}</span>
       </div>
-      <div class="bar-track" style="height:7px;">
-        <div class="bar-fill jade" style="width:${karmaPct}%"></div>
-      </div>
+
       <div class="asset-grid">
-        ${RESOURCE_KEYS.map((k) => `
-          <div class="asset-cell ${RARE_KEYS.has(k) ? 'rare' : ''}">
-            <div class="a-label">${escapeHtml(RESOURCE_META[k].name)}</div>
-            <div class="a-val">${escapeHtml(fmtResource(k, creator.assets[k]))}</div>
+        ${RESOURCE_KEYS.map((k) => {
+          const meta = RESOURCE_META[k];
+          return `
+            <div class="asset-cell ${meta.rare ? 'rare' : ''}">
+              <div class="k">${escapeHtml(meta.name)}${meta.rare ? ' · 稀缺' : ''}</div>
+              <div class="v">${escapeHtml(fmtResource(k, creator.assets[k]))}</div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+
+      <div style="margin-top:9px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:11.5px;">
+        <span class="muted">${escapeHtml(auth.hallName)}本周收割轮回点进度：<b style="color:var(--gold-bright);">${creator.weeklyKarmaHarvested} / ${auth.weeklyKarmaCap}</b>（业力池暂存 ${creator.eraKarmaBank}）</span>
+        <span class="muted">道果累厚：${(creator.daoFruitThicknessTotal || 0).toFixed(2)} 层</span>
+      </div>
+      <div class="bar-track" style="height:6px;margin-top:4px;">
+        <div class="bar-fill gold" style="width:${karmaPct}%"></div>
+      </div>
+    </section>
+  `;
+}
+
+/** 预览某方世界将生成的 3 位护界老祖名号，供步 3 挑选哪座圣地改为「假圣地死局」 */
+function previewSanctuaryChoices(darkLaws) {
+  const list = [];
+  for (const id of darkLaws) {
+    if (list.length < 3 && DARK_LAW_LORE[id]?.guardian) {
+      const g = DARK_LAW_LORE[id].guardian;
+      list.push({ title: g.name, sect: g.sectName, sanctuary: g.sanctuaryName, tag: `暗律「${DARK_LAW_BY_ID[id].name}」畸变老祖` });
+    }
+  }
+  const fallbacks = [
+    { title: '本土护界老祖 · 一号圣地', sect: '太玄镇国宗', sanctuary: '紫微封天殿', tag: '本土常规护界大尊' },
+    { title: '本土护界老祖 · 二号圣地', sect: '幽冥血河宗', sanctuary: '血河白骨坛', tag: '本土常规护界大尊' },
+    { title: '本土护界老祖 · 三号圣地', sect: '九霄神雷府', sanctuary: '天罚落雷坪', tag: '本土常规护界大尊' },
+  ];
+  while (list.length < 3) {
+    list.push(fallbacks[list.length]);
+  }
+  return list;
+}
+
+/** 未建界时：4 步一眼懂的【开天立界台】 */
+function renderCreationWizard(state) {
+  const { creator, wizard } = state;
+  const resolved = resolveTierInvest(wizard.tierId, wizard.investTierId, wizard.extraRareBoost);
+  const { tier } = resolved;
+
+  // 若选中的暗法则超过当前允许槽位，自动截断展示
+  const activeLaws = (wizard.darkLaws || []).filter((id) => Boolean(DARK_LAW_BY_ID[id])).slice(0, resolved.allowedDarkLaws);
+  let lawTotalCost = {};
+  for (const id of activeLaws) lawTotalCost = addBundles(lawTotalCost, darkLawCost(id, tier.id));
+  const totalCost = addBundles(resolved.investCost, lawTotalCost);
+  const affordable = canAfford(creator.assets, totalCost);
+  const poolYi = bundleValueYi(resolved.investCost);
+  const lawYi = bundleValueYi(lawTotalCost);
+  const totalYi = bundleValueYi(totalCost);
+
+  const style = COMBAT_STYLE_BY_ID[wizard.avatarStyleId] || COMBAT_STYLES[0];
+  const sanctuaries = previewSanctuaryChoices(activeLaws);
+
+  return `
+    ${renderCreatorAssetsCard(creator)}
+
+    <div class="dual-layout">
+      <div class="col-stack">
+        <!-- 步 1：择封门养界时长 × 5 档精细投入 + 单项稀缺加注 + 实时推演对照看板 -->
+        <section class="scroll-card">
+          <div class="card-head">
+            <h3 class="card-title"><span class="step-badge">步 1</span>择封门养界时长与投入厚薄</h3>
+            <span class="seal-tag gold">封门越久 · 老祖越强 · 倍率越肥</span>
+          </div>
+
+          <div style="display:flex;gap:6px;align-items:center;margin-bottom:10px;">
+            <input type="text" id="wiz-world-name" maxlength="14" value="${escapeHtml(wizard.worldName)}" placeholder="赐予新世界名号" />
+            <button type="button" class="tool-chip" data-wiz="rand-name" style="padding:8px 11px;">随机赐名</button>
+          </div>
+
+          <div class="choice-grid-2">
+            ${WORLD_TIERS.map((t) => `
+              <button type="button" class="select-card ${wizard.tierId === t.id ? 'selected' : ''}" data-wiz-tier="${t.id}">
+                <span class="sc-title">
+                  <span>${escapeHtml(t.shortName)}</span>
+                  <span class="seal-tag ${wizard.tierId === t.id ? 'gold' : ''}">总 ${t.totalHours}h</span>
+                </span>
+                <span class="sc-sub">封门养界 <b>${t.sealHours}h</b> + 开放抢夺 <b>${t.openHours}h</b>（含末劫闭门 ${t.rushHours}h）</span>
+                <span class="muted">可刻暗法则上限 ${t.maxDarkLaws} 条 · 演化 ${Math.round(t.yearsRange[0] / 10000)}~${Math.round(t.yearsRange[1] / 10000)} 万仙年</span>
+              </button>
+            `).join('')}
+          </div>
+
+          <div style="margin-top:11px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:4px;">
+              <b style="font-size:12.5px;color:var(--gold-bright);">选择 5 档精细投入（决定老祖底蕴、收益率与自动放开的敌修上限）</b>
+              <span class="seal-tag ${resolved.isLowInvest ? 'azure' : 'gold'}">${escapeHtml(resolved.investTierName)} · ${escapeHtml(resolved.investTier.tag)}</span>
+            </div>
+            <div class="choice-grid-5">
+              ${INVEST_TIERS.map((inv) => `
+                <button type="button" class="select-card ${wizard.investTierId === inv.id ? 'selected' : ''}" data-wiz-invest="${inv.id}" style="padding:7px 8px;">
+                  <span class="sc-title" style="font-size:12.5px;">${escapeHtml(inv.name)}</span>
+                  <span class="muted" style="font-size:10.5px;">${escapeHtml(inv.tag)}</span>
+                </button>
+              `).join('')}
+            </div>
+            <div class="muted" style="margin-top:5px;">${escapeHtml(resolved.investTier.desc)}</div>
+          </div>
+
+          <!-- 单项稀缺硬通货加注快捷钮 -->
+          <div style="margin-top:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px;">
+              <b style="font-size:12px;color:var(--gold);">单项稀缺硬通货加注（额外催肥老祖战力、收益率与道果厚度）</b>
+              ${resolved.extraRareValueYi > 0 ? `<button type="button" class="tool-chip" data-wiz="clear-boost">清空加注</button>` : '<span class="muted">可选加注</span>'}
+            </div>
+            <div class="rare-boost-grid">
+              ${RARE_RESOURCE_KEYS.map((k) => {
+                const cur = wizard.extraRareBoost?.[k] || 0;
+                const step = RARE_BOOST_STEP[k];
+                return `
+                  <div class="rare-boost-item">
+                    <div class="rb-top">
+                      <span style="color:var(--gold-bright);font-weight:700;">${escapeHtml(RESOURCE_META[k].name)}</span>
+                      <span style="font-family:var(--font-mono);">+${cur}</span>
+                    </div>
+                    <div class="rb-btns">
+                      <button type="button" data-boost-dec="${k}" ${cur <= 0 ? 'disabled' : ''}>-${step}</button>
+                      <button type="button" data-boost-inc="${k}">+${step}</button>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
+          <!-- 最关键的一块：【实时推演对照看板】 -->
+          <div class="deduction-board">
+            <div class="card-head" style="margin-bottom:6px;">
+              <span style="font-family:var(--font-serif);font-size:14px;font-weight:700;color:var(--gold-bright);">实时推演对照看板（一眼算清收益与风险）</span>
+              <span class="seal-tag gold">初带 ${resolved.initAuthority} 点天道权柄</span>
+            </div>
+            <div class="deduction-sentence">${escapeHtml(resolved.formulaBreakdown)}</div>
+            <div class="kv-grid cols-4">
+              <div class="kv-box">
+                <div class="k">封门 ${resolved.sealHours}h → 土著老祖将长至</div>
+                <div class="v">${escapeHtml(resolved.nativeGuardianRealmRange)}</div>
+              </div>
+              <div class="kv-box">
+                <div class="k">炼界萃取收益倍率</div>
+                <div class="v">${resolved.yieldMult.toFixed(2)} 倍</div>
+              </div>
+              <div class="kv-box">
+                <div class="k">可凝世界道果</div>
+                <div class="v">+${resolved.daoFruitGain} 界（${resolved.daoFruitThickness} 层厚）</div>
+              </div>
+              <div class="kv-box">
+                <div class="k">自动放开准入敌修上限</div>
+                <div class="v" style="color:var(--cinnabar-bright);">${escapeHtml(resolved.realmCapLabel)}</div>
+              </div>
+            </div>
+
+            <!-- 两排明晰消耗账单 -->
+            <div class="cost-tier-row">
+              <div class="cost-tier-head">
+                <span>① 基础扩界资粮（筑山河灵脉 · 填催熟池）</span>
+                <span class="muted">催熟池总值 ${fmtYi(poolYi)}</span>
+              </div>
+              <div class="pill-group">
+                ${COMMON_RESOURCE_KEYS.map((k) => {
+                  const need = totalCost[k] || 0;
+                  const enough = (creator.assets[k] || 0) >= need;
+                  return `<span class="seal-tag ${enough ? '' : 'cinnabar'}">${escapeHtml(RESOURCE_META[k].name)} ${escapeHtml(fmtResource(k, need))}</span>`;
+                }).join('')}
+              </div>
+            </div>
+            <div class="cost-tier-row rare-row">
+              <div class="cost-tier-head">
+                <span>② 珍稀核心底蕴（养界底蕴 + 暗法则铭刻总计）</span>
+                <span style="color:var(--cinnabar-bright);">暗法则耗稀缺 ${fmtYi(lawYi)}</span>
+              </div>
+              <div class="pill-group">
+                ${RARE_RESOURCE_KEYS.map((k) => {
+                  const need = totalCost[k] || 0;
+                  const enough = (creator.assets[k] || 0) >= need;
+                  return `<span class="seal-tag ${enough ? 'gold' : 'cinnabar'}">${escapeHtml(RESOURCE_META[k].name)} ${escapeHtml(fmtResource(k, need))}</span>`;
+                }).join('')}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 步 2：铭刻逆天暗法则（0 仙晶 · 纯烧稀缺硬通货！） -->
+        <section class="scroll-card">
+          <div class="card-head">
+            <div>
+              <h3 class="card-title"><span class="step-badge">步 2</span>铭刻逆天暗法则（${activeLaws.length} / ${resolved.allowedDarkLaws} 条）</h3>
+              <div class="muted">每多刻 1 条，世界文明将产生专属畸变宗门与老祖，同时护界老祖与界心战力额外 +2.2%！</div>
+            </div>
+            <span class="seal-tag cinnabar">0 仙晶 · 纯烧稀缺硬通货</span>
+          </div>
+
+          <div class="darklaw-grid">
+            ${DARK_LAWS.map((dl) => {
+              const checked = activeLaws.includes(dl.id);
+              const cost = darkLawCost(dl.id, tier.id);
+              const lore = DARK_LAW_LORE[dl.id];
+              const costTags = RARE_RESOURCE_KEYS
+                .filter((k) => (cost[k] || 0) > 0)
+                .map((k) => `${RESOURCE_META[k].name} ${cost[k]}`)
+                .join(' · ');
+              return `
+                <button type="button" class="darklaw-card ${checked ? 'selected' : ''}" data-wiz-law="${dl.id}">
+                  <div style="display:flex;justify-content:space-between;align-items:center;width:100%;gap:6px;">
+                    <span style="font-family:var(--font-serif);font-size:14px;font-weight:700;color:${checked ? 'var(--cinnabar-bright)' : 'var(--gold-bright)'};">
+                      ${checked ? '【已刻】' : ''}${escapeHtml(dl.name)}
+                    </span>
+                    <span class="seal-tag ${checked ? 'cinnabar' : 'gold'}">0 仙晶</span>
+                  </div>
+                  <div class="muted" style="color:var(--gold);font-weight:700;">稀缺消耗：${escapeHtml(costTags)}</div>
+                  <div class="darklaw-lore-box">
+                    <div><span class="hl-mut">世界文明异变：</span>催生「${escapeHtml(lore.sectName)}」与护界老祖【${escapeHtml(lore.guardian.name)}】——${escapeHtml(lore.sectTrait)}</div>
+                    <div style="margin-top:4px;"><span class="hl-pit">外敌不知情踩坑：</span>${escapeHtml(dl.shortDesc)}</div>
+                  </div>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </section>
+      </div>
+
+      <div class="col-stack">
+        <!-- 步 3：设一处假圣地死局 + 极简 4 招界心化身 -->
+        <section class="scroll-card">
+          <div class="card-head">
+            <h3 class="card-title"><span class="step-badge">步 3</span>设假圣地死局 · 极简 4 招界心化身</h3>
+            <span class="seal-tag gold">10 秒配完 · 告别繁琐</span>
+          </div>
+
+          <div style="margin-bottom:12px;">
+            <div style="font-size:12.5px;font-weight:700;color:var(--cinnabar-bright);margin-bottom:4px;">
+              暗设 1 处「假圣地死局诱饵埋伏」
+            </div>
+            <div class="muted" style="margin-bottom:6px;">
+              域外客若不先打听虚实便莽撞杀上门，进门先炸一大截血；但若提前探明虚实，会被对方反手引爆伏阵！
+            </div>
+            <div class="col-stack" style="gap:6px;">
+              ${sanctuaries.map((sc, idx) => `
+                <button type="button" class="select-card ${wizard.fakeSanctuaryIdx === idx ? 'selected-cinnabar' : ''}" data-wiz-fake="${idx}">
+                  <span class="sc-title">
+                    <span>${escapeHtml(sc.sanctuary)}（${escapeHtml(sc.title)}）</span>
+                    <span class="seal-tag ${wizard.fakeSanctuaryIdx === idx ? 'cinnabar' : ''}">${wizard.fakeSanctuaryIdx === idx ? '已设死局诱饵' : `第 ${idx + 1} 圣地`}</span>
+                  </span>
+                  <span class="muted">镇守宗门：${escapeHtml(sc.sect)} · ${escapeHtml(sc.tag)}</span>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+
+          <!-- 极简化身 3 点配置 -->
+          <div style="border-top:1px dashed var(--border);padding-top:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+              <b style="font-size:13px;color:var(--gold-bright);">① 择 1 门界心化身打法流派</b>
+              <span class="seal-tag jade">${escapeHtml(style.name)}</span>
+            </div>
+            <input type="text" id="wiz-avatar-name" maxlength="14" value="${escapeHtml(wizard.avatarName)}" placeholder="界心化身尊号" style="margin-bottom:8px;" />
+            <div class="choice-grid-2">
+              ${COMBAT_STYLES.map((st) => `
+                <button type="button" class="select-card ${wizard.avatarStyleId === st.id ? 'selected' : ''}" data-wiz-style="${st.id}" style="padding:7px 8px;">
+                  <span class="sc-title" style="font-size:12.5px;">${escapeHtml(st.name)}</span>
+                  <span class="muted" style="font-size:10.5px;">${escapeHtml(st.tagline)}</span>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+
+          <div style="margin-top:11px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+              <b style="font-size:13px;color:var(--gold-bright);">② 排布 4 招出招顺序 & ③ 选 1 招暗藏杀招</b>
+              <span class="muted">点下方格位切换招式</span>
+            </div>
+
+            <div class="slot-editor-4">
+              ${wizard.avatarSlots.map((mvId, idx) => {
+                const isEditing = wizard.editingSlotIdx === idx;
+                const isFeint = wizard.avatarFeintSlot === idx;
+                return `
+                  <button type="button" class="slot-tile ${isEditing ? 'editing' : ''} ${isFeint ? 'feint' : ''}" data-slot-edit="${idx}">
+                    <span class="st-idx">第 ${idx + 1} 招</span>
+                    <span class="st-name">${escapeHtml(moveDisplayName(style.main, mvId))}</span>
+                    ${isFeint ? '<span class="st-tag">暗藏杀招</span>' : '<span class="muted" style="font-size:9.5px;">明打实招</span>'}
+                  </button>
+                `;
+              }).join('')}
+            </div>
+
+            <div style="margin-top:8px;background:var(--bg-inset);border:1px solid var(--border-dim);border-radius:7px;padding:8px;">
+              <div class="muted" style="margin-bottom:5px;">为「第 ${wizard.editingSlotIdx + 1} 招」择定招式：</div>
+              <div class="choice-grid-2" style="gap:5px;">
+                ${SIMPLE_MOVE_IDS.map((mvId) => {
+                  const cur = wizard.avatarSlots[wizard.editingSlotIdx] === mvId;
+                  const mvName = moveDisplayName(style.main, mvId);
+                  return `
+                    <button type="button" class="select-card ${cur ? 'selected' : ''}" data-slot-move="${mvId}" style="padding:6px 8px;">
+                      <span class="sc-title" style="font-size:12px;">${escapeHtml(mvName)}</span>
+                      <span class="muted" style="font-size:10px;">${escapeHtml(MOVES[mvId].shortDesc)}</span>
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+
+              <div style="margin-top:8px;padding-top:7px;border-top:1px dashed var(--border-dim);display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+                <span class="muted">将第 ${wizard.editingSlotIdx + 1} 招设为「暗藏杀招（放假架势钓鱼）」：</span>
+                <button type="button" class="tool-chip" data-wiz="set-feint-here" style="${wizard.avatarFeintSlot === wizard.editingSlotIdx ? 'border-color:var(--cinnabar-bright);color:var(--cinnabar-bright);' : ''}">
+                  ${wizard.avatarFeintSlot === wizard.editingSlotIdx ? '当前正是暗藏杀招 ✓' : '设此格为暗藏杀招'}
+                </button>
+              </div>
+              <div class="pill-group" style="margin-top:6px;">
+                ${FEINT_TELL_OPTIONS.map((ft) => `
+                  <button type="button" class="tool-chip" data-wiz-tell="${ft.id}" style="${wizard.avatarFeintTell === ft.id ? 'border-color:var(--gold);color:var(--gold-bright);background:var(--gold-soft);' : ''}">
+                    ${escapeHtml(ft.label)}
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 步 4：一键开天辟地 · 封门养界 -->
+        <section class="scroll-card gold-card">
+          <div class="card-head">
+            <h3 class="card-title"><span class="step-badge">步 4</span>开天辟地 · 封门养界</h3>
+            <span class="seal-tag ${affordable ? 'jade' : 'cinnabar'}">总耗资折合 ${fmtYi(totalYi)}</span>
+          </div>
+          <div class="sub-text" style="margin-bottom:10px;">
+            将开辟「<b>${escapeHtml(wizard.worldName || '太苍秘界')}</b>」，封门发育 <b>${resolved.sealHours} 小时</b>养出三位【<b>${escapeHtml(resolved.nativeGuardianRealmRange)}</b>】本土护界老祖，随后洞开界门 <b>${resolved.openHours} 小时</b>迎接诸天强者搏杀，守住即可炼界萃取 <b>${resolved.yieldMult.toFixed(2)} 倍</b>回报并凝就世界道果！
+          </div>
+          <button type="button" id="btn-create-world" class="btn-primary btn-block" ${affordable ? '' : 'disabled'}>
+            ${affordable ? '开天辟地 · 封门养界' : '超脱家底不足（请调轻投入或减少稀缺加注/暗法则）'}
+          </button>
+        </section>
+
+        ${renderDestroyedStelesCard(creator)}
+      </div>
+    </div>
+  `;
+}
+
+/** 永寂界碑（永久记录已炼成的每一座世界史诗） */
+function renderDestroyedStelesCard(creator) {
+  if (!creator.destroyedSteles || creator.destroyedSteles.length === 0) return '';
+  return `
+    <section class="scroll-card">
+      <div class="card-head">
+        <h3 class="card-title">《永寂界碑》· 历代炼界功绩</h3>
+        <span class="seal-tag gold">共 ${creator.destroyedSteles.length} 界</span>
+      </div>
+      <div class="col-stack" style="gap:7px;">
+        ${creator.destroyedSteles.slice().reverse().map((st) => `
+          <div class="stele-quote" style="margin-top:0;">
+            <div>${escapeHtml(st.inscription)}</div>
+            <div class="muted" style="margin-top:4px;">净盈亏 ${fmtSignedYi(st.netProfitYi)} · 轮回点入账 +${st.karmaPointsHarvested} · 坑杀强敌 ${st.fallenInvaders} 人</div>
           </div>
         `).join('')}
       </div>
@@ -104,917 +452,696 @@ function renderAssetBanner(creator) {
   `;
 }
 
-function renderWizard(state) {
-  const w = state.wizard;
-  const tier = WORLD_TIER_BY_ID[w.tierId] || WORLD_TIERS[0];
-  const ratio = investPresetToRatio(tier.id, w.investPreset);
-  const resolved = resolveTierInvest(tier.id, ratio);
-  const gOpts = getGoldenWindowOptions(tier);
-  if (!gOpts.some((g) => g.start === w.goldenWindowStart)) {
-    w.goldenWindowStart = tier.defaultGoldenStart;
+/** 震撼结算大屏（炼界萃取大成 vs 界心天宫失守） */
+function renderSettlementHero(world) {
+  const res = world.result;
+  if (!res) return '';
+
+  if (res.outcome === 'extracted') {
+    return `
+      <section class="settlement-hero">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title" style="font-size:17px;">【一界坍缩 · 炼化道果大成！】</h2>
+            <div class="sub-text">「${escapeHtml(world.name)}」历经 ${res.evolvedYears.toLocaleString()} 仙年圆满收官，苍穹坍缩凝作无上世界道果！</div>
+          </div>
+          <span class="seal-tag gold">超脱跃迁 +${res.daoFruitGain} 级 → ${res.daoFruitLevel} 界道果</span>
+        </div>
+
+        <div class="kv-grid cols-4" style="margin-bottom:10px;">
+          <div class="kv-box"><div class="k">本界净利</div><div class="v pos-num">${fmtSignedYi(res.creatorNetProfitYi)}</div></div>
+          <div class="kv-box"><div class="k">道果厚度</div><div class="v">${res.daoFruitThickness} 层</div></div>
+          <div class="kv-box"><div class="k">坑杀域外强敌</div><div class="v">${res.fallenList.length} 名</div></div>
+          <div class="kv-box"><div class="k">轮回点周上限入账</div><div class="v pos-num">+${res.karmaPointsHarvested} 点</div></div>
+        </div>
+
+        <div class="cost-tier-row rare-row" style="margin-bottom:8px;">
+          <div class="cost-tier-head">
+            <span>全部珍贵资粮回流明细（含押金反哺 ${fmtYi(res.depositCompYi)}）</span>
+          </div>
+          <div class="pill-group">
+            ${RESOURCE_KEYS.filter((k) => (res.returnBundle?.[k] || 0) > 0).map((k) => `
+              <span class="seal-tag ${RESOURCE_META[k].rare ? 'gold' : 'jade'}">${escapeHtml(RESOURCE_META[k].name)} +${escapeHtml(fmtResource(k, res.returnBundle[k]))}</span>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="kv-box" style="margin-bottom:8px;">
+          <div class="k">三位本土护界老祖终局境界</div>
+          <div class="pill-group" style="margin-top:4px;">
+            ${(res.guardiansFinal || []).map((g) => `
+              <span class="seal-tag ${g.defeated ? 'cinnabar' : 'jade'}">${escapeHtml(g.name)} · ${escapeHtml(g.realmLabel)}（${g.defeated ? '战死护界' : '笑傲终局'}）</span>
+            `).join('')}
+          </div>
+        </div>
+
+        ${res.fallenList.length > 0 ? `
+          <div class="kv-box" style="margin-bottom:8px;">
+            <div class="k">本界坑杀域外强者名录（押金四成五已反哺界心）</div>
+            <div class="log-list" style="max-height:110px;margin-top:4px;">
+              ${res.fallenList.map((f) => `<div class="log-item"><b>${escapeHtml(f.name)}</b>（${escapeHtml(f.stageName)}）— ${escapeHtml(f.deathReason)}</div>`).join('')}
+            </div>
+          </div>
+        ` : ''}
+
+        <div class="stele-quote">《永寂界碑》刻文：${escapeHtml(res.stele?.inscription || '')}</div>
+
+        <button type="button" class="btn-primary btn-block" style="margin-top:11px;" data-act="archive-new">
+          收起界碑 · 重开一方新世界
+        </button>
+      </section>
+    `;
   }
 
-  // 自动截断超出当前投入档位上限的暗法则
-  const activeLaws = w.darkLaws.filter((id) => DARK_LAW_BY_ID[id]).slice(0, resolved.allowedDarkLaws);
-  if (activeLaws.length !== w.darkLaws.length) w.darkLaws = activeLaws;
-
-  let lawBundle = {};
-  for (const id of activeLaws) lawBundle = addBundles(lawBundle, darkLawCost(id, tier.id));
-  const totalCost = addBundles(resolved.investCost, lawBundle);
-  const affordable = canAfford(state.creator.assets, totalCost);
-  const investYi = bundleValueYi(resolved.investCost);
-  const lawYi = bundleValueYi(lawBundle);
-  const totalYi = bundleValueYi(totalCost);
-  const expectedGrossYi = investYi * resolved.yieldMult;
-
-  const investPresets = [
-    { id: 'low', name: '低投稳守', badge: '压低准入', ratio: investPresetToRatio(tier.id, 'low') },
-    { id: 'standard', name: '标准均衡', badge: '推荐', ratio: investPresetToRatio(tier.id, 'standard') },
-    { id: 'high', name: '重注豪赌', badge: '超高倍率', ratio: investPresetToRatio(tier.id, 'high') },
-  ];
-
-  const decoyNames = ['青龙镇灵阵眼', '白虎煞锋阵眼', '玄武镇海阵眼'];
-  const avatarLaw = LAW_BY_ID[w.avatarMain] || LAW_BY_ID.array;
-
   return `
-    <div class="dual-layout">
-      <div class="col-primary">
-        <!-- 1. 规格与界名 -->
-        <section class="scroll-card">
-          <div class="card-head">
-            <h3 class="card-title">一、择界阶与立名</h3>
-            <span class="seal-tag gold">4 档双时钟规格</span>
-          </div>
-          <div style="display:flex;gap:7px;margin-bottom:10px;align-items:center;">
-            <input type="text" id="wiz-world-name" value="${escapeHtml(w.worldName)}" maxlength="14" placeholder="输入世界名号" />
-            <button type="button" class="btn-gold" style="white-space:nowrap;" data-act="wiz-rand-name">掷骰拟名</button>
-          </div>
-          <div class="choice-grid">
-            ${WORLD_TIERS.map((t) => `
-              <button type="button" class="choice-card ${w.tierId === t.id ? 'selected' : ''}" data-wiz-tier="${t.id}">
-                <div class="c-title">
-                  <span>${escapeHtml(t.name)}</span>
-                  <span class="seal-tag ${t.clockClass === 'fast' ? 'jade' : 'gold'}">${t.totalHours}h</span>
-                </div>
-                <div class="c-desc">演化 ${(t.yearsRange[0] / 10000).toFixed(1)}~${(t.yearsRange[1] / 10000).toFixed(0)} 万仙年 · 最多 ${t.maxDarkLaws} 条暗法则</div>
-                <div class="c-meta">基础催熟池 ${fmtYi(bundleValueYi(t.baseCost))}</div>
-              </button>
-            `).join('')}
-          </div>
-        </section>
-
-        <!-- 2. 投入度与黄金决战窗 -->
-        <section class="scroll-card">
-          <div class="card-head">
-            <h3 class="card-title">二、定投入度与黄金决战窗</h3>
-            <span class="seal-tag azure">准入上限：${escapeHtml(resolved.realmCapLabel)}</span>
-          </div>
-          <div class="choice-grid-3">
-            ${investPresets.map((p) => {
-              const info = resolveTierInvest(tier.id, p.ratio);
-              return `
-                <button type="button" class="choice-card ${w.investPreset === p.id ? 'selected' : ''}" data-wiz-invest="${p.id}">
-                  <div class="c-title">
-                    <span>${p.name}</span>
-                    <span class="seal-tag gold">${info.yieldMult.toFixed(2)}x</span>
-                  </div>
-                  <div class="c-desc">准入 ${escapeHtml(info.realmCapLabel)} · 暗法则 ${info.allowedDarkLaws} 条 · 权柄 ${info.initAuthority} 点</div>
-                  <div class="c-meta">入池 ${fmtYi(bundleValueYi(info.investCost))}</div>
-                </button>
-              `;
-            }).join('')}
-          </div>
-          <div style="margin-top:10px;">
-            <div class="sub-text" style="font-weight:600;margin-bottom:5px;">择「黄金决战窗（4 小时）」——窗外自动罩天道眠盾，睡着不怕被偷家</div>
-            <div class="pill-group">
-              ${gOpts.map((g) => `
-                <button type="button" class="pill-btn ${w.goldenWindowStart === g.start ? 'selected' : ''}" data-wiz-golden="${g.start}">
-                  ${escapeHtml(g.label)}
-                </button>
-              `).join('')}
-            </div>
-          </div>
-        </section>
-
-        <!-- 3. 付费铭刻逆天暗法则 + 局中局死匣 -->
-        <section class="scroll-card">
-          <div class="card-head">
-            <h3 class="card-title">三、铭刻逆天暗法则（已选 ${activeLaws.length}/${resolved.allowedDarkLaws}）</h3>
-            <span class="seal-tag violet">暗律费 ${fmtYi(lawYi)}</span>
-          </div>
-          <div class="choice-grid">
-            ${DARK_LAWS.map((dl) => {
-              const selected = activeLaws.includes(dl.id);
-              const costYi = bundleValueYi(darkLawCost(dl.id, tier.id));
-              return `
-                <button type="button" class="choice-card ${selected ? 'selected' : ''}" data-wiz-darklaw="${dl.id}">
-                  <div class="c-title">
-                    <span>${escapeHtml(dl.name)}</span>
-                    <span class="seal-tag ${selected ? 'gold' : ''}">${costYi.toFixed(2)}亿</span>
-                  </div>
-                  <div class="c-desc">${escapeHtml(dl.shortDesc)}</div>
-                  <div class="c-meta" style="color:var(--violet);">命门：${escapeHtml(dl.counterName)}</div>
-                </button>
-              `;
-            }).join('')}
-          </div>
-
-          <div style="margin-top:11px;padding-top:9px;border-top:1px solid var(--border-dim);">
-            <div class="sub-text" style="font-weight:600;margin-bottom:5px;">指定「局中局」诱饵死匣阵眼（未侦查强拆先吃暗伤）</div>
-            <div class="pill-group">
-              ${decoyNames.map((n, idx) => `
-                <button type="button" class="pill-btn ${w.decoyNodeIdx === idx ? 'selected' : ''}" data-wiz-decoy="${idx}">
-                  ${escapeHtml(n)}
-                </button>
-              `).join('')}
-            </div>
-          </div>
-        </section>
-
-        <!-- 4. 守界化身弈道盘配置 -->
-        <section class="scroll-card">
-          <div class="card-head">
-            <h3 class="card-title">四、排布守界化身「弈道盘」</h3>
-            <span class="seal-tag jade">${escapeHtml(avatarLaw.name)} · ${escapeHtml(FORMS[w.avatarForm].name)}</span>
-          </div>
-
-          <div class="muted" style="margin-bottom:5px;">一键推荐套路：</div>
-          <div class="pill-group" style="margin-bottom:9px;">
-            ${AVATAR_PRESETS.map((p) => `
-              <button type="button" class="pill-btn" data-wiz-preset="${p.id}">
-                ${escapeHtml(p.name)}（${escapeHtml(LAW_BY_ID[p.main].name)}）
-              </button>
-            `).join('')}
-          </div>
-
-          <div class="muted" style="margin-bottom:5px;">本命法则（有形/无形双环相克）：</div>
-          <div class="pill-group" style="margin-bottom:9px;">
-            ${LAWS.map((l) => `
-              <button type="button" class="pill-btn ${w.avatarMain === l.id ? 'selected' : ''}" data-wiz-law="${l.id}">
-                ${escapeHtml(l.name)}<span style="opacity:.65;font-size:10px;">·${escapeHtml(l.ring)}</span>
-              </button>
-            `).join('')}
-          </div>
-
-          <div class="muted" style="margin-bottom:5px;">五格招序（点选某格后在下方换招或设为虚招）：</div>
-          <div class="slot-editor-grid" style="margin-bottom:8px;">
-            ${w.avatarSlots.map((mvId, idx) => `
-              <button type="button" class="slot-chip ${w.editingSlotIdx === idx ? 'active-edit' : ''} ${w.avatarFeintSlot === idx ? 'feint-mark' : ''}" data-wiz-slot-idx="${idx}">
-                <span class="slot-num">第${idx + 1}格${idx === 0 || idx === 2 ? '·明' : '·盖'}</span>
-                <span class="slot-name">${escapeHtml(moveDisplayName(w.avatarMain, mvId))}</span>
-                ${w.avatarFeintSlot === idx ? `<span class="slot-badge">虚·${escapeHtml(TELL_KIND_LABEL[w.avatarFeintTell])}</span>` : ''}
-              </button>
-            `).join('')}
-          </div>
-
-          <div class="scroll-card" style="padding:9px;background:var(--bg-inset);margin-bottom:9px;">
-            <div class="muted" style="margin-bottom:5px;">编辑【第 ${w.editingSlotIdx + 1} 格】招式：</div>
-            <div class="pill-group" style="margin-bottom:7px;">
-              ${MOVE_CHOICES.map((mvId) => `
-                <button type="button" class="pill-btn ${w.avatarSlots[w.editingSlotIdx] === mvId ? 'selected' : ''}" data-wiz-slot-move="${mvId}">
-                  ${escapeHtml(moveDisplayName(w.avatarMain, mvId))}
-                </button>
-              `).join('')}
-            </div>
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              <button type="button" class="pill-btn ${w.avatarFeintSlot === w.editingSlotIdx ? 'selected' : ''}" data-wiz-set-feint="${w.editingSlotIdx}">
-                ${w.avatarFeintSlot === w.editingSlotIdx ? '此格已设虚招' : '将此格设为虚招'}
-              </button>
-              <span class="muted">伪装前兆：</span>
-              ${FEINT_TELLS.map((tk) => `
-                <button type="button" class="pill-btn ${w.avatarFeintTell === tk ? 'selected' : ''}" data-wiz-feint-tell="${tk}">
-                  ${escapeHtml(TELL_KIND_LABEL[tk])}
-                </button>
-              `).join('')}
-            </div>
-          </div>
-
-          <div class="muted" style="margin-bottom:5px;">精修定式（四选一）：</div>
-          <div class="choice-grid" style="margin-bottom:9px;">
-            ${Object.values(FORMS).map((f) => `
-              <button type="button" class="choice-card ${w.avatarForm === f.id ? 'selected' : ''}" data-wiz-form="${f.id}">
-                <div class="c-title"><span>${escapeHtml(f.name)}定式</span></div>
-                <div class="c-desc">${escapeHtml(f.desc)}</div>
-              </button>
-            `).join('')}
-          </div>
-
-          <div class="muted" style="margin-bottom:5px;">两条战斗锦囊（条件满足自动插招）：</div>
-          <div style="display:flex;flex-direction:column;gap:6px;">
-            ${[0, 1].map((tIdx) => {
-              const tac = w.avatarTactics[tIdx] || { when: 'foe_shield', do: 'break_shield' };
-              return `
-                <div style="background:var(--bg-inset);border:1px solid var(--border-dim);border-radius:6px;padding:7px;">
-                  <div style="font-size:11.5px;color:var(--gold-bright);margin-bottom:4px;">锦囊 ${tIdx + 1}：若【${escapeHtml(TACTIC_WHEN[tac.when])}】→【${escapeHtml(TACTIC_DO[tac.do])}】</div>
-                  <div class="pill-group" style="margin-bottom:4px;">
-                    ${TACTIC_WHEN_KEYS.map((wk) => `
-                      <button type="button" class="pill-btn ${tac.when === wk ? 'selected' : ''}" style="padding:3px 7px;font-size:11px;" data-wiz-tac-when="${tIdx}:${wk}">
-                        ${escapeHtml(TACTIC_WHEN[wk])}
-                      </button>
-                    `).join('')}
-                  </div>
-                  <div class="pill-group">
-                    ${TACTIC_DO_KEYS.map((dk) => `
-                      <button type="button" class="pill-btn ${tac.do === dk ? 'selected' : ''}" style="padding:3px 7px;font-size:11px;" data-wiz-tac-do="${tIdx}:${dk}">
-                        ${escapeHtml(TACTIC_DO[dk])}
-                      </button>
-                    `).join('')}
-                  </div>
-                </div>
-              `;
-            }).join('')}
-          </div>
-        </section>
-      </div>
-
-      <!-- 右侧：实时账单核算 + 开天大印 + 历史毁灭界碑 -->
-      <div class="col-side">
-        <section class="scroll-card highlight">
-          <div class="card-head">
-            <h3 class="card-title">开天造界总览</h3>
-            <span class="seal-tag gold">${escapeHtml(w.worldName || '未命名秘界')}</span>
-          </div>
-          <div class="kv-grid">
-            <div class="kv-box"><div class="k">催熟资粮入池</div><div class="v">${fmtYi(investYi)}</div></div>
-            <div class="kv-box"><div class="k">暗法则铭刻费</div><div class="v">${fmtYi(lawYi)}</div></div>
-            <div class="kv-box"><div class="k">守成预期回报</div><div class="v" style="color:var(--jade);">${fmtYi(expectedGrossYi)}</div></div>
-            <div class="kv-box"><div class="k">道果与业力</div><div class="v">+${tier.daoFruitGain} 界 · ${resolved.eraKarma} 业力</div></div>
-          </div>
-          <div class="muted" style="margin:8px 0;line-height:1.55;">
-            总耗折算 <b style="color:var(--gold-bright);">${fmtYi(totalYi)}</b>（含仙晶 ${fmtResource('xianjing', totalCost.xianjing)}、星砂 ${fmtResource('xingsha', totalCost.xingsha)}、器魂 ${totalCost.qihun}、轮回点 ${totalCost.reincarnation}、本源 ${totalCost.origin}）。
-            守住则世界坍缩证道、返还 <b>${resolved.yieldMult.toFixed(2)}x</b> 资粮；失守则催熟池 100% 归劫主！
-          </div>
-          <button type="button" id="btn-create-world" class="btn-primary btn-block" ${affordable ? '' : 'disabled'} data-act="create-world">
-            ${affordable ? '耗资开天 · 辟立新界' : '超脱家底不足，请降档或重置家底'}
-          </button>
-        </section>
-
-        ${renderDestroyedSteles(state.creator)}
-      </div>
-    </div>
-  `;
-}
-
-function renderDestroyedSteles(creator) {
-  const list = [...(creator.destroyedSteles || [])].reverse();
-  return `
-    <section class="scroll-card">
+    <section class="settlement-hero plundered">
       <div class="card-head">
-        <h3 class="card-title">《毁灭界碑》道果录</h3>
-        <span class="seal-tag">${list.length} 界</span>
+        <div>
+          <h2 class="card-title" style="color:var(--cinnabar-bright);font-size:17px;">【界心天宫崩碎 · 家当被劫一空！】</h2>
+          <div class="sub-text">域外强敌「<b>${escapeHtml(res.breakerName)}</b>」斩碎守界化身，把你压在催熟池里的全部珍贵家当一把扫光！</div>
+        </div>
+        <span class="seal-tag cinnabar">本界净亏 ${fmtSignedYi(res.creatorNetProfitYi)}</span>
       </div>
-      ${list.length === 0
-        ? '<div class="muted">尚无坍缩炼界记录。成功守界萃取后，每座逝去的世界都会化作一座道果界碑长存于此。</div>'
-        : `<div class="log-list">${list.map((s) => `
-            <div class="log-item success">
-              <div style="font-weight:700;color:var(--gold-bright);">${escapeHtml(s.worldName)} · ${escapeHtml(s.tierName)}</div>
-              <div>${escapeHtml(s.inscription)}</div>
-              <div class="muted">陨落域外者 ${s.fallenInvaders} 人 · 净盈亏 ${fmtSignedYi(s.netProfitYi)} · 实得轮回点 +${s.karmaPointsHarvested}</div>
-            </div>
-          `).join('')}</div>`}
+
+      <div style="font-size:12px;font-weight:700;color:var(--cinnabar-bright);margin-top:6px;">
+        完整失窃家当清单（总值 ${fmtYi(res.prizePoolLostYi)} 被 100% 掠走）：
+      </div>
+      <div class="plunder-bill-grid">
+        ${(res.plunderBreakdown || []).map((item) => `
+          <div class="asset-cell ${item.rare ? 'rare' : ''}">
+            <div class="k">${escapeHtml(item.name)}</div>
+            <div class="v neg-num">-${escapeHtml(item.formatted)}</div>
+          </div>
+        `).join('')}
+      </div>
+
+      <div class="kv-box" style="margin-top:9px;">
+        <div class="k">劫主与先锋分赃明细</div>
+        <div class="pill-group" style="margin-top:4px;">
+          ${(res.shares || []).map((s) => `<span class="seal-tag cinnabar">${escapeHtml(s.name)} · ${escapeHtml(s.role)}：${fmtYi(s.shareYi)}</span>`).join('')}
+        </div>
+      </div>
+
+      <button type="button" class="btn-primary btn-block" style="margin-top:11px;" data-act="archive-new">
+        记住教训 · 重开一方新世界
+      </button>
     </section>
   `;
 }
 
+/** 已建界时：【活世界全景与天道实况镜】 */
 function renderActiveWorldConsole(state) {
-  const world = state.activeWorld;
-  const race = getRaceBoard(world);
+  const { creator, activeWorld: world } = state;
+  const settled = world.phase === 'extracted' || world.phase === 'plundered';
+  const pct = Math.min(100, Math.round((world.clockHour / Math.max(1, world.totalHours)) * 100));
   const activeExplorers = world.explorers.filter((e) => e.status === 'active');
-  if (!state.selectedTargetId || !activeExplorers.some((e) => e.id === state.selectedTargetId)) {
-    state.selectedTargetId = activeExplorers[0]?.id || null;
-  }
+  const selectedTarget = activeExplorers.find((e) => e.id === state.selectedTargetId) || activeExplorers[0] || null;
+  const broadcasts = (world.broadcasts || []).slice().reverse();
+  const chronicles = (world.chronicle || []).slice().reverse();
+  const pendingChoices = world.genesisChoices.filter((c) => !world.genesisChoicesDone.some((d) => d.idx === c.idx));
 
-  const totalH = world.totalHours;
-  const genPct = (world.genesisHours / totalH) * 100;
-  const openPct = ((world.openEndHour - world.genesisHours) / totalH) * 100;
-  const rushPct = (world.rushHours / totalH) * 100;
-  const gStartPct = (world.goldenWindowStart / totalH) * 100;
-  const gWidthPct = ((world.goldenWindowEnd - world.goldenWindowStart) / totalH) * 100;
-  const elapsedPct = Math.min(100, (world.clockHour / totalH) * 100);
+  const segSealed = world.phase === 'sealed' ? 'active' : 'done';
+  const segOpen = world.phase === 'open' ? 'active' : (world.phase === 'rush' || settled ? 'done' : '');
+  const segRush = world.phase === 'rush' ? 'danger' : (settled ? 'done' : '');
 
-  const isSettled = world.phase === 'extracted' || world.phase === 'plundered';
-  const allGenesisDone = world.genesisChoicesDone.length >= GENESIS_CHOICES.length;
+  return `
+    ${renderCreatorAssetsCard(creator)}
+    ${settled ? renderSettlementHero(world) : ''}
 
-  // 结算大卡
-  let settlementCard = '';
-  if (world.phase === 'extracted' && world.result) {
-    const r = world.result;
-    settlementCard = `
-      <section class="scroll-card jade-card">
-        <div class="card-head">
-          <h3 class="card-title">炼界萃取大成 · 世界坍缩证道！</h3>
-          <span class="seal-tag jade">${escapeHtml(state.creator.title)}</span>
-        </div>
-        <div class="kv-grid">
-          <div class="kv-box"><div class="k">总回报折算</div><div class="v" style="color:var(--jade);">${fmtYi(r.creatorGrossReturnYi)}</div></div>
-          <div class="kv-box"><div class="k">本次净盈亏</div><div class="v ${r.creatorNetProfitYi >= 0 ? 'pos-num' : 'neg-num'}">${fmtSignedYi(r.creatorNetProfitYi)}</div></div>
-          <div class="kv-box"><div class="k">纪元业力 / 轮回点</div><div class="v">${r.eraKarma} → +${r.karmaPointsHarvested} 点</div></div>
-          <div class="kv-box"><div class="k">没收阵亡押金(45%)</div><div class="v">${fmtYi(world.economyLedger.forfeitedToCreatorYi)}</div></div>
-        </div>
-        <div class="sub-text" style="margin:8px 0;">${escapeHtml(r.stele?.inscription || '')}</div>
-        <button type="button" class="btn-primary btn-block" data-act="archive-new-world">铭刻界碑 · 再辟新世界</button>
-      </section>
-    `;
-  } else if (world.phase === 'plundered' && world.result) {
-    const r = world.result;
-    settlementCard = `
-      <section class="scroll-card danger-card">
-        <div class="card-head">
-          <h3 class="card-title">界心崩碎 · 催熟池失守账单</h3>
-          <span class="seal-tag cinnabar">破核者：${escapeHtml(r.breakerName)}</span>
-        </div>
-        <div class="kv-grid">
-          <div class="kv-box"><div class="k">被夺 100% 催熟池</div><div class="v neg-num">-${fmtYi(r.prizePoolLostYi)}</div></div>
-          <div class="kv-box"><div class="k">造物主净盈亏</div><div class="v neg-num">${fmtSignedYi(r.creatorNetProfitYi)}</div></div>
-        </div>
-        <div style="margin:8px 0;display:flex;flex-direction:column;gap:4px;">
-          ${(r.shares || []).map((s) => `<div class="log-item danger">${escapeHtml(s.name)}（${escapeHtml(s.role)}）分走 <b>${fmtYi(s.shareYi)}</b></div>`).join('')}
-        </div>
-        <button type="button" class="btn-primary btn-block" data-act="archive-new-world">收殓残界 · 重辟新世界</button>
-      </section>
-    `;
-  }
-
-  // 创世 3 天启抉择面板
-  const genesisPanel = world.phase === 'genesis' ? `
-    <section class="scroll-card highlight" id="genesis-choices-card">
+    <!-- 活世界顶部三段进度钟 & 沙盒控时条 -->
+    <section class="scroll-card gold-card">
       <div class="card-head">
-        <h3 class="card-title">创世封门推演 · 三道演化天启（${world.genesisChoicesDone.length}/3）</h3>
-        <span class="seal-tag azure">真实改写宗门/阵眼/收益</span>
+        <div>
+          <h2 class="card-title">「${escapeHtml(world.name)}」· ${escapeHtml(world.shortTierName)}（${escapeHtml(world.investTierName)}）</h2>
+          <div class="muted">
+            当前纪元：<b>第 ${world.currentYear.toLocaleString()} 仙年</b>（演化目标 ${world.evolvedYears.toLocaleString()} 仙年）· 准入敌修上限：<b>${escapeHtml(world.realmCapLabel)}</b>
+          </div>
+        </div>
+        <span class="seal-tag ${world.phase === 'rush' || world.phase === 'plundered' ? 'cinnabar' : world.phase === 'extracted' ? 'jade' : 'gold'}">
+          ${escapeHtml(PHASE_LABEL[world.phase] || world.phase)} · ${world.clockHour}h / ${world.totalHours}h
+        </span>
       </div>
-      <div style="display:flex;flex-direction:column;gap:10px;">
-        ${GENESIS_CHOICES.map((ch) => {
-          const picked = world.genesisChoicesDone.find((d) => d.idx === ch.idx);
-          return `
-            <div style="background:var(--bg-inset);border:1px solid ${picked ? 'var(--jade)' : 'var(--border)'};border-radius:7px;padding:9px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;">
-                <b style="color:var(--gold-bright);font-size:13px;">${escapeHtml(ch.title)}</b>
-                ${picked ? `<span class="seal-tag jade">已定：${escapeHtml(picked.name)}</span>` : '<span class="seal-tag gold">待落子</span>'}
-              </div>
-              <div class="muted" style="margin-bottom:6px;">${escapeHtml(ch.prompt)}</div>
-              <div class="choice-grid-3">
-                ${ch.options.map((opt) => `
-                  <button type="button" class="choice-card ${picked?.optionId === opt.id ? 'selected' : ''}"
-                    ${picked ? 'disabled' : ''} data-genesis-choice="${ch.idx}:${opt.id}">
-                    <div class="c-title"><span>${escapeHtml(opt.name)}</span></div>
-                    <div class="c-desc">${escapeHtml(opt.desc)}</div>
-                  </button>
-                `).join('')}
-              </div>
-            </div>
-          `;
-        }).join('')}
+
+      <div class="phase-clock">
+        <div class="phase-seg ${segSealed}">
+          <div class="ps-title">① 封门发育期</div>
+          <div class="ps-time">0h ~ ${world.sealHours}h（老祖破境）</div>
+        </div>
+        <div class="phase-seg ${segOpen}">
+          <div class="ps-title">② 界门洞开期</div>
+          <div class="ps-time">${world.sealHours}h ~ ${world.openEndHour}h（诸天闯关）</div>
+        </div>
+        <div class="phase-seg ${segRush}">
+          <div class="ps-title">③ 末劫闭门期</div>
+          <div class="ps-time">${world.openEndHour}h ~ ${world.totalHours}h（只出不进）</div>
+        </div>
       </div>
-      ${allGenesisDone ? `
-        <button type="button" class="btn-primary btn-block" style="margin-top:10px;" data-act="clock-to-open">三道天启已毕 · 即刻洞开界门！</button>
+
+      <div class="bar-track" style="height:10px;margin-bottom:9px;">
+        <div class="bar-fill ${world.phase === 'rush' ? 'hp' : 'gold'}" style="width:${pct}%"></div>
+      </div>
+
+      <div class="kv-grid cols-4" style="margin-bottom:10px;">
+        <div class="kv-box"><div class="k">催熟池总值 / 收益率</div><div class="v">${fmtYi(world.prizePoolValueYi)} · ${world.yieldMult.toFixed(2)}x</div></div>
+        <div class="kv-box"><div class="k">天道权柄点</div><div class="v">${world.authorityPoints} / ${world.authorityMax} 点</div></div>
+        <div class="kv-box"><div class="k">本界暗法则</div><div class="v" style="font-size:12px;">${world.darkLaws.map((id) => DARK_LAW_BY_ID[id]?.name || id).join(' · ') || '无'}</div></div>
+        <div class="kv-box"><div class="k">界心化身血线 / 押金反哺</div><div class="v">${Math.round(world.avatarHpPct * 100)}% · +${fmtYi(world.economyLedger.forfeitedToCreatorYi)}</div></div>
+      </div>
+
+      ${!settled ? `
+        <div class="pill-group">
+          ${world.phase === 'sealed' ? `
+            <button type="button" class="btn-primary" data-act="clock-plus-1" style="padding:7px 12px;font-size:12.5px;">推进 1 小时封门发育</button>
+            <button type="button" class="btn-jade" data-act="clock-to-open" style="padding:7px 12px;font-size:12.5px;">封门圆满 · 立即开界门</button>
+          ` : ''}
+          ${world.phase === 'open' ? `
+            <button type="button" class="btn-ghost" data-act="clock-plus-1">推进 1 小时</button>
+            <button type="button" class="btn-ghost" data-act="clock-to-rush">快进至末劫闭门冲刺</button>
+          ` : ''}
+          <button type="button" class="btn-primary" data-act="clock-to-extract" style="padding:7px 12px;font-size:12.5px;">推进至炼界萃取结算</button>
+        </div>
       ` : ''}
     </section>
-  ` : '';
 
-  return `
     <div class="dual-layout">
-      <div class="col-primary">
-        ${settlementCard}
+      <!-- 左栏：封门天道抉择 + 天道实况直播镜 + 三位本土老祖成长卡 -->
+      <div class="col-stack">
+        ${world.phase === 'sealed' && pendingChoices.length > 0 ? `
+          <section class="scroll-card danger-card">
+            <div class="card-head">
+              <h3 class="card-title">封门期《天道抉择》（剩余 ${pendingChoices.length} 次待落子）</h3>
+              <span class="seal-tag cinnabar">点名本界活人 · 实时改写纪年史</span>
+            </div>
+            <div class="col-stack" style="gap:10px;">
+              ${pendingChoices.map((ch) => `
+                <div style="background:var(--bg-inset);border:1px solid var(--border);border-radius:8px;padding:10px;">
+                  <div style="font-family:var(--font-serif);font-weight:700;color:var(--gold-bright);margin-bottom:4px;">${escapeHtml(ch.title)}</div>
+                  <div class="sub-text" style="margin-bottom:8px;">${escapeHtml(ch.prompt)}</div>
+                  <div class="col-stack" style="gap:6px;">
+                    ${ch.options.map((opt) => `
+                      <button type="button" class="select-card" data-genesis-choice="${ch.idx}:${opt.id}">
+                        <span class="sc-title">${escapeHtml(opt.name)}</span>
+                        <span class="sc-sub">${escapeHtml(opt.desc)}</span>
+                      </button>
+                    `).join('')}
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </section>
+        ` : ''}
 
-        <!-- 双时钟看板 -->
-        <section class="scroll-card highlight">
+        <!-- 【天道实况直播镜】 -->
+        <section class="scroll-card">
           <div class="card-head">
             <div>
-              <h3 class="card-title">【${escapeHtml(world.name)}】${escapeHtml(world.tierName)}</h3>
-              <div class="muted">准入上限 ${escapeHtml(world.realmCapLabel)} · 催熟倍率 ${world.yieldMult.toFixed(2)}x · 催熟池 ${fmtYi(world.prizePoolValueYi)}</div>
+              <h3 class="card-title">【天道实况直播镜】· 域外强敌花式踩坑实录</h3>
+              <div class="muted">界门洞开后实时播报外客惨死暗法则、血字残碑与 45% 押金反哺！</div>
             </div>
-            <span class="seal-tag ${world.phase === 'plundered' ? 'cinnabar' : world.phase === 'extracted' ? 'jade' : 'gold'}">
-              ${escapeHtml(PHASE_LABEL[world.phase] || world.phase)}
-            </span>
+            <span class="seal-tag cinnabar">直播 ${broadcasts.length} 条</span>
           </div>
 
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:12px;">
-            <span>现实钟：<b style="color:var(--gold-bright);">${world.clockHour}h / ${totalH}h</b>（黄金窗 ${world.goldenWindowStart}h~${world.goldenWindowEnd}h）</span>
-            <span class="seal-tag ${world.sleepShieldActive ? 'azure' : 'cinnabar'}">
-              ${world.sleepShieldActive ? '天道眠盾护持中（防偷家）' : '眠盾已解 · 核心开放决战！'}
-            </span>
+          <div class="broadcast-mirror">
+            ${broadcasts.length > 0
+              ? broadcasts.map((bc) => `
+                <div class="bc-item ${escapeHtml(bc.kind || '')}">
+                  <span class="muted" style="margin-right:5px;">[${bc.hour}h]</span>${escapeHtml(bc.text)}
+                </div>
+              `).join('')
+              : '<div class="muted">暂未起风波，推进封门发育或投放域外大军即可看戏！</div>'}
           </div>
 
-          <div class="clock-track" title="蓝=创世封门 绿=界门洞开 金斜纹=黄金决战窗 红=末劫冲刺">
-            <div class="clock-seg genesis" style="left:0;width:${genPct}%"></div>
-            <div class="clock-seg open" style="left:${genPct}%;width:${openPct}%"></div>
-            <div class="clock-seg rush" style="left:${genPct + openPct}%;width:${rushPct}%"></div>
-            <div class="clock-seg golden" style="left:${gStartPct}%;width:${gWidthPct}%"></div>
-            <div class="clock-elapsed" style="width:${elapsedPct}%"></div>
-          </div>
+          ${!settled && (world.phase === 'open' || world.phase === 'rush') ? `
+            <div style="margin-top:10px;border-top:1px dashed var(--border);padding-top:10px;display:flex;flex-direction:column;gap:8px;">
+              <div class="btn-grid-2">
+                <button type="button" class="btn-primary" data-act="spawn-5-bots" ${world.phase !== 'open' ? 'disabled' : ''}>
+                  一键投放 5 人混合大军
+                </button>
+                <button type="button" class="btn-jade" data-act="step-all-bots" ${activeExplorers.length === 0 ? 'disabled' : ''}>
+                  演进一轮界内风波（${activeExplorers.length} 人活跃）
+                </button>
+              </div>
 
-          <div class="clock-labels">
-            <span>创世 0~${world.genesisHours}h</span>
-            <span style="color:var(--gold-bright);">黄金窗 ${world.goldenWindowStart}~${world.goldenWindowEnd}h</span>
-            <span>末劫 ${world.openEndHour}~${totalH}h</span>
-            <span>当前第 ${world.currentYear.toLocaleString()} 仙年（末劫余 ${world.endgameYearsLeft.toLocaleString()} 年）</span>
-          </div>
+              <div class="btn-grid-2">
+                <button type="button" class="btn-danger" data-act="cast-real-trib" ${!selectedTarget || world.authorityPoints < 1 ? 'disabled' : ''}>
+                  降紫霄真劫云（1 权柄）
+                </button>
+                <button type="button" class="btn-ghost" data-act="cast-fake-trib" ${!selectedTarget || world.authorityPoints < 0.75 || world.fakeTribUsed >= 2 ? 'disabled' : ''}>
+                  虚晃假劫云（0.75 权柄 · 余 ${2 - world.fakeTribUsed} 次）
+                </button>
+              </div>
 
-          ${!isSettled ? `
-            <div class="btn-row" style="margin-top:9px;">
-              <button type="button" data-act="clock-plus-1">快进 1 小时</button>
-              <button type="button" data-act="clock-to-open" ${world.phase !== 'genesis' ? 'disabled' : ''}>跳至界门洞开</button>
-              <button type="button" class="btn-gold" data-act="clock-to-golden" ${world.clockHour >= world.goldenWindowStart ? 'disabled' : ''}>跳至黄金决战窗</button>
-              <button type="button" class="btn-jade" data-act="clock-to-end">推进至萃取结算</button>
+              <div class="btn-grid-2">
+                <button type="button" class="btn-ghost" data-act="empower-native" ${world.authorityPoints < 1 || world.coreEmpowerStacks >= 2 ? 'disabled' : ''}>
+                  赐法助老祖与化身（1 权柄 · ${world.coreEmpowerStacks}/2）
+                </button>
+                <button type="button" class="btn-primary" data-act="manual-ambush" ${!selectedTarget || world.authorityPoints < 1 ? 'disabled' : ''}>
+                  化身亲临手打截杀（弹弈道盘！）
+                </button>
+              </div>
+              <div class="muted">
+                ${selectedTarget
+                  ? `当前锁定目标：<b>${escapeHtml(selectedTarget.name)}</b>（${escapeHtml(LOCAL_STAGES[selectedTarget.stage].name)} · 血 ${Math.round(selectedTarget.hpPct * 100)}% · 已挨劫 ${selectedTarget.tribCount}/2）`
+                  : '界内暂无活跃域外客，点「一键投放 5 人混合大军」立刻看他们花式踩你的暗法则！'}
+              </div>
             </div>
           ` : ''}
         </section>
 
-        ${genesisPanel}
-
-        <!-- 三座阵眼与世界核心 -->
+        <!-- 三位活生生的本土护界老祖成长卡 -->
         <section class="scroll-card">
           <div class="card-head">
-            <h3 class="card-title">阵眼防线与世界核心</h3>
-            <span class="seal-tag gold">守界化身气血 ${Math.round(world.avatarHpPct * 100)}% · 赐法 +${world.coreEmpowerStacks} 层</span>
+            <div>
+              <h3 class="card-title">三位本土护界老祖 · 破境成长档案</h3>
+              <div class="muted">封门期每推 1 小时肉眼可见他们破境暴涨，最终坐镇圣地迎战域外客！</div>
+            </div>
+            <span class="seal-tag jade">健在 ${world.guardians.filter((g) => !g.defeated).length}/3</span>
           </div>
-          <div class="pill-group" style="margin-bottom:8px;">
-            <span class="muted">已刻暗法则：</span>
-            ${world.darkLaws.length
-              ? world.darkLaws.map((id) => `<span class="seal-tag violet">${escapeHtml(DARK_LAW_BY_ID[id]?.name || id)}</span>`).join('')
-              : '<span class="muted">无暗法则（清平界）</span>'}
-          </div>
-          <div class="node-grid">
-            ${world.nodes.map((n) => `
-              <div class="node-card ${n.destroyed ? 'broken' : ''} ${n.isDecoyTrap ? 'decoy' : ''}">
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
-                  <b style="font-size:12.5px;color:var(--text-main);">${escapeHtml(n.name)}</b>
-                  <span class="seal-tag ${n.destroyed ? 'cinnabar' : 'jade'}">${n.destroyed ? '已破' : '稳固'}</span>
+
+          <div class="guardian-list">
+            ${world.guardians.map((g) => `
+              <div class="guardian-card ${g.isFakeSanctuary ? 'fake-sanctuary' : ''} ${g.defeated ? 'defeated' : ''}">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <span style="font-family:var(--font-serif);font-size:14.5px;font-weight:700;color:var(--gold-bright);">
+                    ${escapeHtml(g.name)}
+                  </span>
+                  <div class="pill-group">
+                    <span class="seal-tag gold">${escapeHtml(g.realmLabel)}</span>
+                    ${g.isFakeSanctuary ? '<span class="seal-tag cinnabar">假圣地死局诱饵</span>' : ''}
+                    <span class="seal-tag ${g.defeated ? 'cinnabar' : 'jade'}">${g.defeated ? '已战死' : '坐镇圣地'}</span>
+                  </div>
                 </div>
-                <div class="muted">守将法则：${escapeHtml(LAW_BY_ID[n.law]?.name || n.law)} · 赐法+${n.empowerStacks}</div>
-                ${n.isDecoyTrap ? `<span class="seal-tag violet">${n.decoyTriggered ? '死匣已触发' : '局中局死匣'}</span>` : ''}
+                <div class="muted" style="margin-top:4px;">
+                  宗门：<b>${escapeHtml(g.sectName)}</b> · 圣地：<b>${escapeHtml(g.sanctuaryName)}</b>（${escapeHtml(g.regionName)}）· 重宝：<b>${escapeHtml(g.treasureName)}</b>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;margin-top:5px;">
+                  <span class="muted" style="white-space:nowrap;">成长 ${g.growthPct}%（目标 ${escapeHtml(g.targetRealmLabel)}）</span>
+                  <div class="bar-track" style="height:6px;flex:1;">
+                    <div class="bar-fill jade" style="width:${g.growthPct}%"></div>
+                  </div>
+                </div>
+                <div class="guardian-quote">${escapeHtml(g.quote)}</div>
+                <div class="muted">${escapeHtml(g.growthHistory[g.growthHistory.length - 1] || g.backstory)}</div>
               </div>
             `).join('')}
           </div>
         </section>
-
-        <!-- 一键投放机器人与演进 -->
-        ${!isSettled && world.phase !== 'genesis' ? `
-          <section class="scroll-card">
-            <div class="card-head">
-              <h3 class="card-title">域外入侵模拟 · 投放机器人大军</h3>
-              <span class="seal-tag azure">界内活跃 ${activeExplorers.length} / 总入 ${world.explorers.length}</span>
-            </div>
-            <div class="pill-group" style="margin-bottom:8px;">
-              ${EXPLORER_ARCHETYPE_IDS.map((aid) => `
-                <button type="button" class="pill-btn" data-spawn-bot="${aid}">+ ${escapeHtml(EXPLORER_ARCHETYPES[aid].name)}</button>
-              `).join('')}
-            </div>
-            <div class="btn-row">
-              <button type="button" class="btn-primary" data-act="spawn-5-bots">一键投入 5 人混合大军</button>
-              <button type="button" class="btn-gold" data-act="step-all-bots">推进 1 轮机器人行动</button>
-              <button type="button" class="btn-jade" data-act="auto-run-phase">自动演完本阶段</button>
-            </div>
-          </section>
-
-          <!-- 天道干预栏 -->
-          <section class="scroll-card highlight">
-            <div class="card-head">
-              <h3 class="card-title">天道权柄干预台</h3>
-              <span class="seal-tag gold">剩余权柄 ${world.authorityPoints.toFixed(2)} / ${world.authorityMax}</span>
-            </div>
-            <div class="muted" style="margin-bottom:6px;">先点选要锁定的活跃降临者（若未选则自动锁定威胁最高者）：</div>
-            <div class="pill-group" style="margin-bottom:9px;">
-              ${activeExplorers.length === 0
-                ? '<span class="muted">当前界内暂无活跃降临者，请先投放机器人或切至「诸天万界星图」亲自降生。</span>'
-                : activeExplorers.map((e) => `
-                    <button type="button" class="pill-btn ${state.selectedTargetId === e.id ? 'selected' : ''}" data-select-target="${e.id}">
-                      ${escapeHtml(e.name)} · 血${Math.round(e.hpPct * 100)}% · 破${e.nodesDestroyed}阵${e.pendingTrib ? ' · 劫云悬顶' : ''}
-                    </button>
-                  `).join('')}
-            </div>
-            <div class="btn-grid-2">
-              <button type="button" class="btn-danger" data-act="cast-real-trib" ${world.authorityPoints < 1 || activeExplorers.length === 0 ? 'disabled' : ''}>
-                降紫霄真劫云（预警·1权柄）
-              </button>
-              <button type="button" class="btn-gold" data-act="cast-fake-trib" ${world.authorityPoints < 0.75 || world.fakeTribUsed >= 2 || activeExplorers.length === 0 ? 'disabled' : ''}>
-                放虚晃假劫云（0.75权柄·余${2 - world.fakeTribUsed}次）
-              </button>
-              <button type="button" class="btn-jade" data-act="cast-empower" ${world.authorityPoints < 1 ? 'disabled' : ''}>
-                天道赐法阵眼核心（1权柄）
-              </button>
-              <button type="button" data-act="drop-sleep-shield" ${!world.sleepShieldActive ? 'disabled' : ''}>
-                ${world.sleepShieldActive ? '主动撤去天道眠盾迎敌' : '天道眠盾已解除'}
-              </button>
-              <button type="button" class="btn-primary" style="grid-column:1/-1;" data-act="ambush-manual" ${world.authorityPoints < 1 || activeExplorers.length === 0 ? 'disabled' : ''}>
-                派守界化身亲自截杀（1权柄 · 拉起手打弈道盘！）
-              </button>
-            </div>
-          </section>
-        ` : ''}
       </div>
 
-      <!-- 右侧实时动态：竞速榜 + 入侵警报 + 创世纪年史与三宗 -->
-      <div class="col-side">
+      <!-- 右栏：五域地貌版图 + 界内域外客监控 + 《本界创世纪年录》 -->
+      <div class="col-stack">
+        <!-- 界内域外入侵者监控（可点选锁定目标） -->
         <section class="scroll-card">
           <div class="card-head">
-            <h3 class="card-title">界内降临者竞速榜</h3>
-            <span class="seal-tag">${race.length} 人</span>
+            <h3 class="card-title">界内域外入侵者监控（点击锁定施法/截杀）</h3>
+            <span class="seal-tag gold">累计入界 ${world.explorers.length} 人</span>
           </div>
-          ${race.length === 0
-            ? '<div class="muted">尚无域外修士踏入此界。界门洞开后可投放机器人，或亲赴诸天星图分神入界！</div>'
-            : `<div style="display:flex;flex-direction:column;gap:6px;">
-                ${race.map((r) => `
-                  <div class="race-row ${state.selectedTargetId === r.id ? 'selected-target' : ''}">
-                    <div style="min-width:0;">
-                      <b style="color:var(--text-main);">${escapeHtml(r.name)}</b>
-                      <div class="muted">${escapeHtml(r.stageName)} · 破${r.nodesDestroyed}阵 · 破${r.brokenLawsCount}律 · 余${r.energyLeft}精力</div>
+          ${world.explorers.length === 0
+            ? '<div class="muted">尚无域外客入界。待封门圆满开界门后，点左栏「一键投放 5 人混合大军」，或切去「降临者视角」亲自潜入体验！</div>'
+            : `
+              <div class="col-stack" style="gap:6px;max-height:290px;overflow-y:auto;">
+                ${world.explorers.map((e) => {
+                  const isSel = selectedTarget && selectedTarget.id === e.id;
+                  const stageName = LOCAL_STAGES[e.stage]?.name || '初降';
+                  return `
+                    <div class="exp-row-card ${isSel ? 'selected' : ''}" data-select-target="${e.id}">
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+                        <b style="font-family:var(--font-serif);color:var(--text-main);">${escapeHtml(e.name)}</b>
+                        <div class="pill-group">
+                          <span class="seal-tag ${e.status === 'active' ? 'jade' : e.status === 'dead' ? 'cinnabar' : 'gold'}">${escapeHtml(EXPLORER_STATUS_LABEL[e.status] || e.status)}</span>
+                          <span class="seal-tag">${escapeHtml(stageName)}</span>
+                        </div>
+                      </div>
+                      <div class="muted" style="margin-top:4px;">
+                        血 ${Math.round(e.hpPct * 100)}% · 寿 ${e.lifespan} · 斩老祖 ${e.guardiansDefeated}/3 · 识破 ${e.knownLaws.length} / 破律 ${e.brokenLaws.length} · 精力 ${e.energyLeft}
+                        ${e.pendingTrib ? ' · <b style="color:var(--cinnabar-bright);">头顶劫云待拆！</b>' : ''}
+                      </div>
+                      ${e.deathReason ? `<div class="muted" style="color:var(--cinnabar-bright);margin-top:2px;">死因：${escapeHtml(e.deathReason)}</div>` : ''}
                     </div>
-                    <span class="seal-tag ${r.status === 'broke_core' ? 'cinnabar' : r.status === 'dead' ? '' : r.status === 'staged_at_core' ? 'gold' : 'jade'}">
-                      ${escapeHtml(EXPLORER_STATUS_LABEL[r.status] || r.status)}
-                    </span>
-                  </div>
-                `).join('')}
-              </div>`}
+                  `;
+                }).join('')}
+              </div>
+            `}
         </section>
 
+        <!-- 活世界五域地貌版图 -->
         <section class="scroll-card">
           <div class="card-head">
-            <h3 class="card-title">实时入侵警报</h3>
-            <span class="seal-tag cinnabar">${world.alerts.length} 条</span>
+            <h3 class="card-title">活世界五域山河版图</h3>
+            <span class="seal-tag azure">5 大特色疆域</span>
           </div>
-          <div class="log-list">
-            ${[...world.alerts].reverse().slice(0, 18).map((a) => `
-              <div class="log-item ${a.level === 'danger' ? 'danger' : a.level === 'warn' ? 'warn' : a.level === 'success' ? 'success' : ''}">
-                <b>[${a.hour}h]</b> ${escapeHtml(a.text)}
+          <div class="region-grid">
+            ${world.regions.map((r) => `
+              <div class="region-card">
+                <div class="rc-head">
+                  <span class="rc-name">${escapeHtml(r.name)}</span>
+                  <span class="seal-tag">${escapeHtml(r.terrain)}</span>
+                </div>
+                <div class="sub-text" style="font-size:12px;">${escapeHtml(r.ecology)}</div>
+                <div class="muted" style="margin-top:4px;">特产：${escapeHtml(r.specialty)}</div>
+                <div class="muted" style="color:var(--cinnabar-bright);">暗险风闻：${escapeHtml(r.dangerHint)}</div>
               </div>
             `).join('')}
           </div>
         </section>
 
+        <!-- 《本界创世纪年录》 -->
         <section class="scroll-card">
           <div class="card-head">
-            <h3 class="card-title">《创世纪年史》与本土三宗</h3>
-            <span class="seal-tag">${world.sects.length} 宗</span>
+            <h3 class="card-title">《本界创世纪年录》</h3>
+            <span class="seal-tag gold">共 ${chronicles.length} 卷史实</span>
           </div>
-          <div style="display:flex;flex-direction:column;gap:5px;margin-bottom:8px;">
-            ${world.sects.map((s) => `
-              <div class="log-item ${s.isFakeBloodAltar ? 'dark' : ''}">
-                <b>${escapeHtml(s.name)}</b>（${escapeHtml(s.rank)} · 修为×${s.xpBonus}）${s.isFakeBloodAltar ? ' <span class="seal-tag violet">实为血祭炉</span>' : ''}
+          <div class="chronicle-list">
+            ${chronicles.map((c) => `
+              <div class="chronicle-item">
+                <span class="seal-tag gold" style="margin-right:5px;">${escapeHtml(c.tag)}</span>
+                ${escapeHtml(c.text)}
               </div>
             `).join('')}
           </div>
-          <div class="log-list" style="max-height:190px;">
-            ${world.chronicle.map((line) => `<div class="log-item">${escapeHtml(line)}</div>`).join('')}
-          </div>
         </section>
 
-        ${renderDestroyedSteles(state.creator)}
+        ${renderDestroyedStelesCard(creator)}
       </div>
     </div>
   `;
 }
 
 export function renderCreatorView(state) {
-  return `
-    <div style="display:flex;flex-direction:column;gap:12px;">
-      ${renderAssetBanner(state.creator)}
-      ${state.activeWorld ? renderActiveWorldConsole(state) : renderWizard(state)}
-    </div>
-  `;
-}
-
-function stepOneBotRound(state) {
-  const world = state.activeWorld;
-  if (!world || (world.phase !== 'open' && world.phase !== 'rush')) return 0;
-  let acted = 0;
-  for (const exp of world.explorers) {
-    if (exp.status !== 'active') continue;
-    // 不替玩家自己的分神代打
-    if (state.playerRun && state.playerRun.worldId === world.id && state.playerRun.explorerId === exp.id) continue;
-    const act = decideExplorerAction(world, exp);
-    stepExplorer(world, state.creator, exp.id, act);
-    acted += 1;
-    if (exp.status === 'active' && exp.archetype === 'ranger_broker' && exp.knownLaws.length > 0) {
-      for (const lawId of exp.knownLaws) {
-        if (!exp.postedIntelLaws.includes(lawId)) postIntelListing(world, exp.id, lawId);
-      }
-    }
-    if (world.phase === 'plundered' || world.phase === 'extracted') break;
-  }
-  return acted;
+  return state.activeWorld ? renderActiveWorldConsole(state) : renderCreationWizard(state);
 }
 
 export function bindCreatorEvents(container, state, commit) {
+  const wiz = state.wizard;
+
+  // === 开天立界台事件 ===
   const nameInput = container.querySelector('#wiz-world-name');
   if (nameInput) {
     nameInput.addEventListener('input', (e) => {
-      state.wizard.worldName = e.target.value;
+      wiz.worldName = e.target.value;
+    });
+  }
+  const avInput = container.querySelector('#wiz-avatar-name');
+  if (avInput) {
+    avInput.addEventListener('input', (e) => {
+      wiz.avatarName = e.target.value;
     });
   }
 
-  container.querySelector('[data-act="wiz-rand-name"]')?.addEventListener('click', () => {
-    state.wizard.worldName = randomWorldName();
+  container.querySelector('[data-wiz="rand-name"]')?.addEventListener('click', () => {
+    wiz.worldName = randomWorldName();
     commit();
   });
 
   container.querySelectorAll('[data-wiz-tier]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const tid = btn.getAttribute('data-wiz-tier');
-      state.wizard.tierId = tid;
-      state.wizard.goldenWindowStart = WORLD_TIER_BY_ID[tid].defaultGoldenStart;
+      wiz.tierId = btn.getAttribute('data-wiz-tier');
+      const res = resolveTierInvest(wiz.tierId, wiz.investTierId, wiz.extraRareBoost);
+      wiz.darkLaws = (wiz.darkLaws || []).slice(0, res.allowedDarkLaws);
       commit();
     });
   });
 
   container.querySelectorAll('[data-wiz-invest]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      state.wizard.investPreset = btn.getAttribute('data-wiz-invest');
+      wiz.investTierId = btn.getAttribute('data-wiz-invest');
+      const res = resolveTierInvest(wiz.tierId, wiz.investTierId, wiz.extraRareBoost);
+      wiz.darkLaws = (wiz.darkLaws || []).slice(0, res.allowedDarkLaws);
       commit();
     });
   });
 
-  container.querySelectorAll('[data-wiz-golden]').forEach((btn) => {
+  container.querySelectorAll('[data-boost-inc]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      state.wizard.goldenWindowStart = Number(btn.getAttribute('data-wiz-golden'));
+      const k = btn.getAttribute('data-boost-inc');
+      const step = RARE_BOOST_STEP[k] || 5;
+      wiz.extraRareBoost[k] = Math.min(200, (wiz.extraRareBoost[k] || 0) + step);
       commit();
     });
   });
 
-  container.querySelectorAll('[data-wiz-darklaw]').forEach((btn) => {
+  container.querySelectorAll('[data-boost-dec]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const id = btn.getAttribute('data-wiz-darklaw');
-      const tier = WORLD_TIER_BY_ID[state.wizard.tierId];
-      const allowed = resolveTierInvest(tier.id, investPresetToRatio(tier.id, state.wizard.investPreset)).allowedDarkLaws;
-      const cur = state.wizard.darkLaws;
-      if (cur.includes(id)) {
-        state.wizard.darkLaws = cur.filter((x) => x !== id);
-      } else {
-        if (cur.length >= allowed) {
-          showToast(`当前投入档位最多可刻 ${allowed} 条暗法则，请先取消一条或提高投入档位`, 'danger');
-          return;
-        }
-        state.wizard.darkLaws = [...cur, id];
-      }
+      const k = btn.getAttribute('data-boost-dec');
+      const step = RARE_BOOST_STEP[k] || 5;
+      wiz.extraRareBoost[k] = Math.max(0, (wiz.extraRareBoost[k] || 0) - step);
       commit();
     });
   });
 
-  container.querySelectorAll('[data-wiz-decoy]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.wizard.decoyNodeIdx = Number(btn.getAttribute('data-wiz-decoy'));
-      commit();
-    });
-  });
-
-  container.querySelectorAll('[data-wiz-preset]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const p = AVATAR_PRESETS.find((x) => x.id === btn.getAttribute('data-wiz-preset'));
-      if (!p) return;
-      state.wizard.avatarMain = p.main;
-      state.wizard.avatarSlots = [...p.slots];
-      state.wizard.avatarForm = p.form;
-      state.wizard.avatarFeintSlot = p.feintSlot;
-      state.wizard.avatarFeintTell = p.feintTell;
-      state.wizard.avatarTactics = p.tactics.map((t) => ({ ...t }));
-      showToast(`已套用推荐化身配置：${p.name}`);
-      commit();
-    });
+  container.querySelector('[data-wiz="clear-boost"]')?.addEventListener('click', () => {
+    wiz.extraRareBoost = { qihun: 0, hai_mat: 0, reincarnation: 0, world_origin: 0 };
+    commit();
   });
 
   container.querySelectorAll('[data-wiz-law]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      state.wizard.avatarMain = btn.getAttribute('data-wiz-law');
+      const id = btn.getAttribute('data-wiz-law');
+      const res = resolveTierInvest(wiz.tierId, wiz.investTierId, wiz.extraRareBoost);
+      const list = [...(wiz.darkLaws || [])];
+      const idx = list.indexOf(id);
+      if (idx >= 0) {
+        list.splice(idx, 1);
+      } else {
+        if (list.length >= res.allowedDarkLaws) {
+          showToast(`当前档位最多铭刻 ${res.allowedDarkLaws} 条暗法则，请先取消一条或提高档位/投入`, 'danger');
+          return;
+        }
+        list.push(id);
+      }
+      wiz.darkLaws = list;
       commit();
     });
   });
 
-  container.querySelectorAll('[data-wiz-slot-idx]').forEach((btn) => {
+  container.querySelectorAll('[data-wiz-fake]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      state.wizard.editingSlotIdx = Number(btn.getAttribute('data-wiz-slot-idx'));
+      wiz.fakeSanctuaryIdx = Number(btn.getAttribute('data-wiz-fake'));
       commit();
     });
   });
 
-  container.querySelectorAll('[data-wiz-slot-move]').forEach((btn) => {
+  container.querySelectorAll('[data-wiz-style]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      state.wizard.avatarSlots[state.wizard.editingSlotIdx] = btn.getAttribute('data-wiz-slot-move');
+      const sid = btn.getAttribute('data-wiz-style');
+      const st = COMBAT_STYLE_BY_ID[sid];
+      if (!st) return;
+      wiz.avatarStyleId = st.id;
+      wiz.avatarSlots = [...st.defaultSlots];
+      wiz.avatarFeintSlot = st.defaultFeintSlot;
+      wiz.avatarFeintTell = st.defaultFeintTell;
       commit();
     });
   });
 
-  container.querySelectorAll('[data-wiz-set-feint]').forEach((btn) => {
+  container.querySelectorAll('[data-slot-edit]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const idx = Number(btn.getAttribute('data-wiz-set-feint'));
-      state.wizard.avatarFeintSlot = state.wizard.avatarFeintSlot === idx ? -1 : idx;
+      wiz.editingSlotIdx = Number(btn.getAttribute('data-slot-edit'));
       commit();
     });
   });
 
-  container.querySelectorAll('[data-wiz-feint-tell]').forEach((btn) => {
+  container.querySelectorAll('[data-slot-move]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      state.wizard.avatarFeintTell = btn.getAttribute('data-wiz-feint-tell');
+      const mvId = btn.getAttribute('data-slot-move');
+      wiz.avatarSlots[wiz.editingSlotIdx] = mvId;
       commit();
     });
   });
 
-  container.querySelectorAll('[data-wiz-form]').forEach((btn) => {
+  container.querySelector('[data-wiz="set-feint-here"]')?.addEventListener('click', () => {
+    wiz.avatarFeintSlot = wiz.editingSlotIdx;
+    commit();
+  });
+
+  container.querySelectorAll('[data-wiz-tell]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      state.wizard.avatarForm = btn.getAttribute('data-wiz-form');
+      wiz.avatarFeintTell = btn.getAttribute('data-wiz-tell');
       commit();
     });
   });
 
-  container.querySelectorAll('[data-wiz-tac-when]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const [idxStr, wk] = btn.getAttribute('data-wiz-tac-when').split(':');
-      const idx = Number(idxStr);
-      state.wizard.avatarTactics[idx] = { ...(state.wizard.avatarTactics[idx] || { do: 'break_shield' }), when: wk };
-      commit();
-    });
-  });
-
-  container.querySelectorAll('[data-wiz-tac-do]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const [idxStr, dk] = btn.getAttribute('data-wiz-tac-do').split(':');
-      const idx = Number(idxStr);
-      state.wizard.avatarTactics[idx] = { ...(state.wizard.avatarTactics[idx] || { when: 'foe_shield' }), do: dk };
-      commit();
-    });
-  });
-
-  container.querySelector('[data-act="create-world"]')?.addEventListener('click', () => {
-    const w = state.wizard;
-    const ratio = investPresetToRatio(w.tierId, w.investPreset);
+  container.querySelector('#btn-create-world')?.addEventListener('click', () => {
+    const st = COMBAT_STYLE_BY_ID[wiz.avatarStyleId] || COMBAT_STYLES[0];
     const res = createWorld(state.creator, {
-      tierId: w.tierId,
-      investRatio: ratio,
-      darkLaws: w.darkLaws,
-      goldenWindowStart: w.goldenWindowStart,
-      decoyNodeIdx: w.decoyNodeIdx,
-      name: w.worldName || randomWorldName(),
+      tierId: wiz.tierId,
+      investTierId: wiz.investTierId,
+      extraRareBoost: wiz.extraRareBoost,
+      darkLaws: wiz.darkLaws,
+      fakeSanctuaryIdx: wiz.fakeSanctuaryIdx,
+      name: wiz.worldName,
+      seed: `W-${Date.now()}`,
       avatarConfig: {
-        name: `${state.creator.name} · 守界化身`,
-        main: w.avatarMain,
-        slots: w.avatarSlots,
-        form: w.avatarForm,
-        feintSlot: w.avatarFeintSlot,
-        feintTell: w.avatarFeintTell,
-        tactics: w.avatarTactics,
+        name: wiz.avatarName || `${state.creator.name} · 界心化身`,
+        styleId: st.id,
+        main: st.main,
+        slots: [...wiz.avatarSlots],
+        feintSlot: wiz.avatarFeintSlot,
+        feintTell: wiz.avatarFeintTell,
       },
-      seed: `pw-${Date.now()}`,
     });
     if (!res.ok) {
-      showToast(res.reason, 'danger');
+      showToast(res.reason || '开天立界失败', 'danger');
       return;
     }
     state.activeWorld = res.world;
     state.selectedStarWorldId = res.world.id;
-    showToast(`开天成功！「${res.world.name}」进入创世封门推演，请落子三道天启。`);
+    showToast(`「${res.world.name}」开天成功！已进入封门发育期，可先落子天道抉择并推进演化！`);
     commit();
   });
 
-  // 创世天启抉择
+  // === 活世界实况控制台事件 ===
+  const world = state.activeWorld;
+  if (!world) return;
+
   container.querySelectorAll('[data-genesis-choice]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const [idxStr, optId] = btn.getAttribute('data-genesis-choice').split(':');
-      const res = applyGenesisChoice(state.activeWorld, Number(idxStr), optId);
+      const res = applyGenesisChoice(world, Number(idxStr), optId);
       if (!res.ok) showToast(res.reason, 'danger');
-      else showToast(res.allChosen ? '三道天启皆已落定，可即刻洞开界门！' : '天启落子已铭入创世纪年史');
+      else showToast('天道已落子，纪年史与老祖底蕴已改写！');
       commit();
     });
   });
 
-  // 控时快捷按钮
   container.querySelector('[data-act="clock-plus-1"]')?.addEventListener('click', () => {
-    advanceClock(state.activeWorld, state.creator, 1);
+    advanceClock(world, state.creator, 1);
+    showToast(world.phase === 'sealed' ? `封门发育推至 ${world.clockHour}h，三位本土老祖实力大涨！` : `世界时钟推至 ${world.clockHour}h`);
     commit();
   });
 
   container.querySelector('[data-act="clock-to-open"]')?.addEventListener('click', () => {
-    const w = state.activeWorld;
-    const delta = Math.max(0.5, w.genesisHours - w.clockHour);
-    advanceClock(w, state.creator, delta);
-    showToast(`「${w.name}」界门洞开，已登上诸天万界星图！`);
+    const delta = Math.max(0.1, world.sealHours - world.clockHour);
+    advanceClock(world, state.creator, delta);
+    showToast('封门圆满！三位护界老祖大成，界门已向诸天洞开！');
     commit();
   });
 
-  container.querySelector('[data-act="clock-to-golden"]')?.addEventListener('click', () => {
-    const w = state.activeWorld;
-    const delta = Math.max(0.5, w.goldenWindowStart - w.clockHour);
-    advanceClock(w, state.creator, delta);
-    showToast('已步入黄金决战窗，天道眠盾解除！');
+  container.querySelector('[data-act="clock-to-rush"]')?.addEventListener('click', () => {
+    const delta = Math.max(0.1, world.openEndHour - world.clockHour);
+    advanceClock(world, state.creator, delta);
+    showToast('进入末劫闭门冲刺期（只出不进）！');
     commit();
   });
 
-  container.querySelector('[data-act="clock-to-end"]')?.addEventListener('click', () => {
-    const w = state.activeWorld;
-    advanceClock(w, state.creator, w.totalHours - w.clockHour);
-    showToast(w.phase === 'extracted' ? '炼界萃取大成，道果晋升！' : '结算已完成');
-    commit();
-  });
-
-  // 投放机器人
-  container.querySelectorAll('[data-spawn-bot]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const aid = btn.getAttribute('data-spawn-bot');
-      const w = state.activeWorld;
-      const cfg = buildBotExplorerConfig(aid, w.explorers.length, `${w.seed}-${Date.now()}`);
-      const res = enterWorld(w, cfg);
-      if (!res.ok) showToast(res.reason, 'danger');
-      else showToast(`域外「${res.explorer.name}」交押金分神降生！`);
-      commit();
-    });
-  });
-
-  container.querySelector('[data-act="spawn-5-bots"]')?.addEventListener('click', () => {
-    const w = state.activeWorld;
-    let count = 0;
-    for (const aid of EXPLORER_ARCHETYPE_IDS) {
-      const cfg = buildBotExplorerConfig(aid, w.explorers.length, `${w.seed}-batch-${count}-${Date.now()}`);
-      const res = enterWorld(w, cfg);
-      if (res.ok) count += 1;
-    }
-    if (count === 0) showToast('当前阶段禁止新人入界（末劫冲刺期只出不进）', 'danger');
-    else showToast(`已投入 ${count} 位不同流派域外修士入界！`);
-    commit();
-  });
-
-  container.querySelector('[data-act="step-all-bots"]')?.addEventListener('click', () => {
-    const acted = stepOneBotRound(state);
-    showToast(acted > 0 ? `界内 ${acted} 位域外修士各推进 1 幕行动` : '当前无可推进的机器人探索者');
-    commit();
-  });
-
-  container.querySelector('[data-act="auto-run-phase"]')?.addEventListener('click', () => {
-    const w = state.activeWorld;
-    let totalSteps = 0;
-    for (let r = 0; r < 14; r++) {
-      if (w.phase === 'extracted' || w.phase === 'plundered') break;
-      const n = stepOneBotRound(state);
-      totalSteps += n;
-      if (n === 0) break;
-    }
-    showToast(`自动推演完毕，共推进 ${totalSteps} 步域外行动`);
-    commit();
-  });
-
-  // 选中干预目标
-  container.querySelectorAll('[data-select-target]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.selectedTargetId = btn.getAttribute('data-select-target');
-      commit();
-    });
-  });
-
-  // 天道干预
-  container.querySelector('[data-act="cast-real-trib"]')?.addEventListener('click', () => {
-    const res = creatorIntervene(state.activeWorld, 'heaven_trib', state.selectedTargetId, { isFake: false });
-    showToast(res.ok ? (res.dodged ? '目标身披敛息斗篷，侥幸躲开了真劫锁定！' : '紫霄真劫云已悬于目标头顶，待其赌命拆招！') : res.reason, res.ok ? 'normal' : 'danger');
-    commit();
-  });
-
-  container.querySelector('[data-act="cast-fake-trib"]')?.addEventListener('click', () => {
-    const res = creatorIntervene(state.activeWorld, 'heaven_trib', state.selectedTargetId, { isFake: true });
-    showToast(res.ok ? (res.dodged ? '目标斗篷隐息，虚晃劫云落空' : '虚晃假劫云已压顶，看对方是否吓得散宝停步！') : res.reason, res.ok ? 'normal' : 'danger');
-    commit();
-  });
-
-  container.querySelector('[data-act="cast-empower"]')?.addEventListener('click', () => {
-    const res = creatorIntervene(state.activeWorld, 'empower_native');
-    showToast(res.ok ? '天道赐法已降，剩余阵眼与核心全面强化！' : res.reason, res.ok ? 'normal' : 'danger');
-    commit();
-  });
-
-  container.querySelector('[data-act="drop-sleep-shield"]')?.addEventListener('click', () => {
-    const res = dropSleepShield(state.activeWorld);
-    showToast(res.ok ? '已主动撤去天道眠盾，世界核心随时迎战！' : res.reason, res.ok ? 'normal' : 'danger');
-    commit();
-  });
-
-  // 派守界化身亲自截杀 → 直接拉起全局手打弈道盘弹窗！
-  container.querySelector('[data-act="ambush-manual"]')?.addEventListener('click', () => {
-    const prep = prepareAmbushBattle(state.activeWorld, state.selectedTargetId);
-    if (!prep.ok) {
-      showToast(prep.reason, 'danger');
-      return;
-    }
-    commit();
-    openYidaoModal({
-      title: prep.title,
-      subtitle: prep.subtitle,
-      sessionConfig: prep.sessionConfig,
-      onFinish: (fightRes) => {
-        const res = commitAmbushBattle(state.activeWorld, prep, fightRes);
-        showToast(res.winner === 'A' ? '亲临截杀大胜，斩杀域外入侵者！' : '对手拼死脱身，守界化身退回界心调息。', res.winner === 'A' ? 'normal' : 'danger');
+  container.querySelector('[data-act="clock-to-extract"]')?.addEventListener('click', () => {
+    openConfirmDialog({
+      title: '推进至炼界萃取结算',
+      body: `将直接把「${world.name}」推进至 ${world.totalHours}h 纪元终末，界内未脱身的外来者将随界坍缩化作劫灰，你则炼化世界道果并收回全部增值资源！`,
+      confirmText: '立即炼界萃取',
+      onConfirm: () => {
+        advanceClock(world, state.creator, Math.max(0.1, world.totalHours - world.clockHour));
+        showToast('一界坍缩，世界道果已成！');
         commit();
       },
     });
   });
 
-  // 结算后归档并开新界
-  container.querySelector('[data-act="archive-new-world"]')?.addEventListener('click', () => {
-    if (state.activeWorld) {
-      state.worldHistory.push({
-        name: state.activeWorld.name,
-        tierName: state.activeWorld.tierName,
-        phase: state.activeWorld.phase,
-        netProfitYi: state.activeWorld.result?.creatorNetProfitYi ?? 0,
-      });
-      if (state.playerRun?.worldId === state.activeWorld.id) state.playerRun = null;
-      state.activeWorld = null;
-      state.wizard.worldName = randomWorldName();
+  container.querySelector('[data-act="spawn-5-bots"]')?.addEventListener('click', () => {
+    let joined = 0;
+    const baseIdx = world.explorers.length;
+    EXPLORER_ARCHETYPE_IDS.forEach((aid, i) => {
+      const cfg = buildBotExplorerConfig(aid, baseIdx + i, `${world.seed}|wave${baseIdx}`);
+      const r = enterWorld(world, cfg);
+      if (r.ok) joined += 1;
+    });
+    if (joined > 0) {
+      state.selectedTargetId = world.explorers.find((e) => e.status === 'active')?.id || null;
+      showToast(`已投放 ${joined} 名诸天混合强敌入界！点「演进一轮」看他们如何踩坑！`);
+    } else {
+      showToast('当前阶段不可再入新客', 'danger');
     }
+    commit();
+  });
+
+  container.querySelector('[data-act="step-all-bots"]')?.addEventListener('click', () => {
+    let acted = 0;
+    for (const exp of world.explorers) {
+      if (exp.status !== 'active') continue;
+      if (state.playerRun && state.playerRun.worldId === world.id && state.playerRun.explorerId === exp.id) continue;
+      if ((exp.archetype === 'detective_raider' || exp.archetype === 'stealth_assassin') && world.intelMarket.length > 0) {
+        buyIntelListing(world, exp.id);
+      }
+      const act = decideExplorerAction(world, exp);
+      stepExplorer(world, state.creator, exp.id, act);
+      if (exp.status === 'active' && exp.archetype === 'ranger_broker' && exp.knownLaws.length > 0) {
+        for (const lid of exp.knownLaws) {
+          if (!exp.postedIntelLaws.includes(lid)) postIntelListing(world, exp.id, lid);
+        }
+      }
+      acted += 1;
+      if (world.phase === 'plundered' || world.phase === 'extracted') break;
+    }
+    showToast(acted > 0 ? `已演进 ${acted} 名域外强敌一轮行动，快看天道实况镜！` : '暂无可演进的域外客');
+    commit();
+  });
+
+  container.querySelectorAll('[data-select-target]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.selectedTargetId = el.getAttribute('data-select-target');
+      commit();
+    });
+  });
+
+  const getActiveTargetId = () => {
+    const active = world.explorers.filter((e) => e.status === 'active');
+    return active.find((e) => e.id === state.selectedTargetId)?.id || active[0]?.id || null;
+  };
+
+  container.querySelector('[data-act="cast-real-trib"]')?.addEventListener('click', () => {
+    const tid = getActiveTargetId();
+    const res = creatorIntervene(world, 'heaven_trib', tid, { isFake: false });
+    if (!res.ok) showToast(res.reason, 'danger');
+    else showToast(res.dodged ? '对方敛息斗篷隐去气机，紫霄劫云落空！' : '已降紫霄真劫云锁死目标！');
+    commit();
+  });
+
+  container.querySelector('[data-act="cast-fake-trib"]')?.addEventListener('click', () => {
+    const tid = getActiveTargetId();
+    const res = creatorIntervene(world, 'heaven_trib', tid, { isFake: true });
+    if (!res.ok) showToast(res.reason, 'danger');
+    else showToast('已降虚晃假劫云，看对方会不会吓得散宝逃窜！');
+    commit();
+  });
+
+  container.querySelector('[data-act="empower-native"]')?.addEventListener('click', () => {
+    const res = creatorIntervene(world, 'empower_native');
+    if (!res.ok) showToast(res.reason, 'danger');
+    else showToast('天道赐法成功！健在的护界老祖与界心化身战力大涨！');
+    commit();
+  });
+
+  container.querySelector('[data-act="manual-ambush"]')?.addEventListener('click', () => {
+    const tid = getActiveTargetId();
+    const prep = prepareAmbushBattle(world, tid);
+    if (!prep.ok) {
+      showToast(prep.reason, 'danger');
+      return;
+    }
+    openYidaoModal({
+      title: prep.title,
+      subtitle: prep.subtitle,
+      sessionConfig: prep.sessionConfig,
+      onFinish: (fightRes) => {
+        const out = commitAmbushBattle(world, prep, fightRes);
+        showToast(out.winner === 'A' ? '亲临截杀大捷！域外强敌伏诛并反哺押金！' : '对方拼死杀退了你的截杀化身！', out.winner === 'A' ? 'normal' : 'danger');
+        commit();
+      },
+    });
+  });
+
+  container.querySelector('[data-act="archive-new"]')?.addEventListener('click', () => {
+    state.worldHistory.unshift({
+      name: world.name,
+      outcome: world.result?.outcome || world.phase,
+      netProfitYi: world.result?.creatorNetProfitYi || 0,
+    });
+    if (state.playerRun && state.playerRun.worldId === world.id) {
+      state.playerRun = null;
+    }
+    state.activeWorld = null;
+    state.wizard = createInitialWizard();
+    showToast('已归档旧界，可随时再开一方新世界！');
     commit();
   });
 }

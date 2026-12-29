@@ -1,7 +1,9 @@
 /**
- * 造世界 + 弈道盘双视角沙盒 · 统一状态管理与本地持久化（直接驱动真实引擎！）
+ * 造世界 + 弈道盘 V2（引擎 v3）· 统一状态管理与本地持久化（直接驱动真实引擎！）
  */
 import {
+  COMBAT_STYLES,
+  COMBAT_STYLE_BY_ID,
   DARK_LAW_BY_ID,
   LAW_BY_ID,
   LAW_IDS,
@@ -17,7 +19,6 @@ import {
   enterWorld,
   stepExplorer,
   postIntelListing,
-  GENESIS_CHOICES,
 } from '../../src/engine/worldSim.js';
 import {
   CREATOR_STRATEGIES,
@@ -25,7 +26,7 @@ import {
   decideExplorerAction,
 } from '../../src/engine/bots.js';
 
-const STORAGE_KEY = 'wendao_world_forge_proto_v2';
+const STORAGE_KEY = 'wendao_world_forge_proto_v3';
 
 const NAME_PREFIX = ['太苍', '玄溟', '赤霄', '青冥', '九幽', '紫薇', '昆仑', '扶桑', '归墟', '太素', '玉京', '沧澜', '长庚', '星渊'];
 const NAME_SUFFIX = ['秘界', '仙墟', '古域', '洞天', '道界', '灵洲', '真界', '元庭', '剑墟', '药海'];
@@ -36,81 +37,39 @@ export function randomWorldName() {
   return `${p}${s}`;
 }
 
-export const AVATAR_PRESETS = [
-  {
-    id: 'iron_mirror',
-    name: '铁壁反震阵',
-    desc: '稳守叠盾+虚招钓鱼，最适合守界熬钟',
-    main: 'array',
-    slots: ['guard', 'law_1', 'law_2', 'basic', 'break'],
-    form: 'split',
-    feintSlot: 2,
-    feintTell: 'shield',
-    tactics: [{ when: 'foe_shield', do: 'break_shield' }, { when: 'self_low', do: 'heal_up' }],
-  },
-  {
-    id: 'feint_blade',
-    name: '虚实斩魄剑',
-    desc: '蓄势剑罡配合重招虚晃，反咬破盾极疼',
-    main: 'sword',
-    slots: ['law_1', 'guard', 'law_2', 'basic', 'break'],
-    form: 'charge',
-    feintSlot: 1,
-    feintTell: 'heavy',
-    tactics: [{ when: 'foe_shield', do: 'break_shield' }, { when: 'foe_low', do: 'burst_heavy' }],
-  },
-  {
-    id: 'thunder_lock',
-    name: '天罚雷煞印',
-    desc: '雷霆麻痹控场+破盾定式，专克厚盾劫主',
-    main: 'thunder',
-    slots: ['law_1', 'break', 'law_2', 'guard', 'basic'],
-    form: 'breach',
-    feintSlot: 3,
-    feintTell: 'heal',
-    tactics: [{ when: 'foe_charge', do: 'guard_up' }, { when: 'mp_low', do: 'basic_mp' }],
-  },
-];
-
 export const DEFAULT_EXPLORER_PRESETS = [
   {
     id: 'preset_detective',
     name: '清虚道人',
-    title: '推理破律 · 炼虚大能',
+    title: '破律高人 · 因果清算',
     archetype: 'detective_raider',
-    main: 'karma',
-    slots: ['guard', 'law_1', 'law_2', 'basic', 'break'],
-    form: 'breach',
-    tactics: [{ when: 'foe_shield', do: 'break_shield' }, { when: 'self_low', do: 'heal_up' }],
+    styleId: 'karma_reckon',
+    slots: ['guard', 'law_2', 'basic', 'break'],
     trumps: ['mingtong', 'revive_lamp'],
     intelligence: 0.85,
-    desc: '擅读残碑与黑市密闻，破除暗法则后以高光绝招反制守将。',
+    desc: '擅读残碑与黑市密闻，看破暗法则后以高光反利用绝招反杀护界老祖。',
   },
   {
     id: 'preset_assassin',
     name: '九幽潜影',
-    title: '潜行奇袭 · 合体散修',
+    title: '敛息奇侠 · 太虚诡步',
     archetype: 'stealth_assassin',
-    main: 'space',
-    slots: ['step', 'law_1', 'guard', 'law_2', 'basic'],
-    form: 'split',
-    tactics: [{ when: 'foe_charge', do: 'step_evade' }, { when: 'foe_shield', do: 'break_shield' }],
+    styleId: 'space_phantom',
+    slots: ['law_2', 'guard', 'basic', 'break'],
     trumps: ['cloak', 'revive_lamp'],
     intelligence: 0.78,
-    desc: '身披敛息斗篷规避劫云，专挑软阵奇袭直捣核心。',
+    desc: '身披敛息斗篷规避劫云，零杀土著避开血税，挑软柿子奇袭直取界心。',
   },
   {
     id: 'preset_ranger',
     name: '云游散客',
-    title: '摸金售密 · 化神游侠',
+    title: '摸金游侠 · 毒丹消耗',
     archetype: 'ranger_broker',
-    main: 'time',
-    slots: ['step', 'guard', 'law_1', 'basic', 'heal'],
-    form: 'split',
-    tactics: [{ when: 'self_low', do: 'heal_up' }, { when: 'round_1_3', do: 'step_evade' }],
+    styleId: 'poison_pill',
+    slots: ['guard', 'law_2', 'basic', 'break'],
     trumps: ['cloak', 'mingtong'],
     intelligence: 0.76,
-    desc: '持轻门票探暗律挂黑市卖情报，趁血线健康见好就收。',
+    desc: '持轻门票探查暗法则挂黑市卖情报，沿途摸走异界奇珍见好就收。',
   },
 ];
 
@@ -147,7 +106,7 @@ export function moveDisplayName(lawId, moveId) {
 
 export const TELL_KIND_LABEL = {
   heavy: '重击爆发',
-  shield: '结阵护盾',
+  shield: '凝盾守势',
   control: '诡谲控场',
   heal: '运功回元',
   strike: '疾攻抢招',
@@ -155,7 +114,7 @@ export const TELL_KIND_LABEL = {
 };
 
 export const STATUS_LABEL = {
-  guard: '结印护身',
+  guard: '凝盾护身',
   reflect: '阵纹反震',
   poison: '百草剧毒',
   break: '护体破防',
@@ -173,47 +132,44 @@ export const STATUS_LABEL = {
 };
 
 export const PHASE_LABEL = {
-  genesis: '创世封门期',
+  sealed: '封门发育期',
   open: '界门洞开期',
-  rush: '末劫冲刺期',
+  rush: '末劫闭门期',
   extracted: '已炼界萃取',
   plundered: '界心已崩碎',
 };
 
 export const EXPLORER_STATUS_LABEL = {
-  active: '界内探索中',
-  staged_at_core: '兵临核心候窗',
-  retreated: '携宝安全撤离',
+  active: '界内历练中',
+  retreated: '携宝安全撤回',
   dead: '已身陨留碑',
-  broke_core: '破核夺界大胜',
+  broke_core: '破核夺界大捷',
   annihilated: '随界坍缩湮灭',
   evacuated_on_collapse: '界崩惊险逃出',
 };
 
-/** 构造 2 座不同流派的预置 AI 造物主活世界（全部走真实引擎建界+演化+先遣探索者留碑挂密） */
-export function buildPresetAiWorlds(seedTag = 'init') {
+/** 构造 2 座预置域外道主活世界（100% 游戏称号，绝不暴露策略名与暗法则真名！） */
+export function buildPresetAiWorlds(seedTag = 'v3') {
   const specs = [
     {
-      key: 'ai_balanced',
+      key: 'ai_xuanqiong',
       creatorName: '玄穹古尊',
       displayTag: '域外道主 · 玄穹',
       strategyId: 'balanced_bait_creator',
       tierId: 'tier2',
       worldName: '玄溟弈天界',
-      goldenWindowStart: 5,
       preferredLaws: ['ni_feng_jie', 'zhe_shou_dao'],
-      seed: `ai-bal-${seedTag}`,
+      seed: `ai-xq-${seedTag}`,
     },
     {
-      key: 'ai_greedy',
+      key: 'ai_chijin',
       creatorName: '赤金散仙',
       displayTag: '域外散尊 · 赤金',
       strategyId: 'greedy_creator',
       tierId: 'tier1',
       worldName: '赤霄聚宝墟',
-      goldenWindowStart: 3,
       preferredLaws: ['tan_lan_mi_wu'],
-      seed: `ai-grd-${seedTag}`,
+      seed: `ai-cj-${seedTag}`,
     },
   ];
 
@@ -222,16 +178,15 @@ export function buildPresetAiWorlds(seedTag = 'init') {
     const strat = CREATOR_STRATEGIES[item.strategyId];
     const opts = strat.buildOptions(item.tierId, item.seed);
     opts.name = item.worldName;
-    opts.goldenWindowStart = item.goldenWindowStart;
     if (Array.isArray(item.preferredLaws) && item.preferredLaws.length) {
       opts.darkLaws = item.preferredLaws.slice(0, Math.max(1, opts.darkLaws?.length || 1));
     }
     const { world } = createWorld(aiCreator, opts);
     strat.genesisChoices.forEach((optId, idx) => applyGenesisChoice(world, idx, optId));
-    // 推进到界门洞开且靠近黄金窗，便于制作人随时体验破阵与破核
-    advanceClock(world, aiCreator, world.genesisHours + 2);
+    // 推进至封门圆满·界门洞开，让三位本土老祖全部长成巅峰并随时可入界历练！
+    advanceClock(world, aiCreator, world.sealHours);
 
-    // 投入 2 名先遣 AI 探索者走 3~4 步，制造真实残碑与黑市挂单情报
+    // 投入 2 名先遣域外修士走几步，留下真实血字残碑与黑市挂单情报
     const ranger = buildBotExplorerConfig('ranger_broker', 0, item.seed);
     ranger.name = '云游探路客';
     enterWorld(world, ranger);
@@ -244,7 +199,7 @@ export function buildPresetAiWorlds(seedTag = 'init') {
         if (exp.status !== 'active') continue;
         const act = decideExplorerAction(world, exp);
         stepExplorer(world, aiCreator, exp.id, act);
-        if (exp.archetype === 'ranger_broker' && exp.knownLaws.length > 0) {
+        if (exp.status === 'active' && exp.archetype === 'ranger_broker' && exp.knownLaws.length > 0) {
           for (const lawId of exp.knownLaws) {
             if (!exp.postedIntelLaws.includes(lawId)) postIntelListing(world, exp.id, lawId);
           }
@@ -256,46 +211,34 @@ export function buildPresetAiWorlds(seedTag = 'init') {
       key: item.key,
       creator: aiCreator,
       world,
-      displayTag: item.displayTag || `域外道主 · ${item.creatorName}`,
-      strategyName: strat.name,
+      displayTag: item.displayTag,
     };
   });
 }
 
 export function createInitialWizard() {
-  const preset = AVATAR_PRESETS[0];
+  const style = COMBAT_STYLE_BY_ID.iron_array || COMBAT_STYLES[0];
   return {
-    tierId: 'tier1',
+    tierId: 'tier2',
     worldName: randomWorldName(),
-    investPreset: 'standard', // low | standard | high
-    goldenWindowStart: 7,
+    investTierId: 'standard',
+    extraRareBoost: { qihun: 0, hai_mat: 0, reincarnation: 0, world_origin: 0 },
     darkLaws: ['ni_dan_du', 'wei_dao_zong'],
-    decoyNodeIdx: 1,
-    avatarName: '太虚守界化身',
-    avatarMain: preset.main,
-    avatarSlots: [...preset.slots],
-    avatarForm: preset.form,
-    avatarFeintSlot: preset.feintSlot,
-    avatarFeintTell: preset.feintTell,
-    avatarTactics: preset.tactics.map((t) => ({ ...t })),
+    fakeSanctuaryIdx: 1,
+    avatarName: '太虚界心化身',
+    avatarStyleId: style.id,
+    avatarSlots: [...style.defaultSlots],
+    avatarFeintSlot: style.defaultFeintSlot,
+    avatarFeintTell: style.defaultFeintTell,
     editingSlotIdx: 0,
-    showAdvancedAvatar: false,
   };
-}
-
-export function investPresetToRatio(tierId, preset) {
-  const tier = WORLD_TIER_BY_ID[tierId] || WORLD_TIER_BY_ID.tier1;
-  const span = tier.maxInvestRatio - 1.0;
-  if (preset === 'low') return Number((1.0 + span * 0.12).toFixed(2));
-  if (preset === 'high') return Number((1.0 + span * 0.88).toFixed(2));
-  return Number((1.0 + span * 0.55).toFixed(2));
 }
 
 export function createFreshState() {
   const creator = createCreatorProfile('青玄超脱尊');
-  const aiWorlds = buildPresetAiWorlds('v2');
+  const aiWorlds = buildPresetAiWorlds('v3');
   return {
-    version: 2,
+    version: 3,
     theme: 'ink',
     tab: 'creator', // creator | explorer | sandbox
     creator,
@@ -310,23 +253,15 @@ export function createFreshState() {
     selectedTrumps: ['mingtong', 'revive_lamp'],
     customExplorerOpen: false,
     customExplorerName: '问道分神',
-    customExplorerLaw: 'sword',
+    customExplorerStyleId: 'sword_rush',
     playerRun: null, // { worldId, explorerId }
-    explorerOptions: {
-      takeBait: false,
-      killNative: false,
-      scoutFirst: true,
-      showBlackMarket: true,
-    },
     wizard: createInitialWizard(),
     sandboxDuel: {
-      lawA: 'sword',
-      formA: 'breach',
-      slotsA: ['law_1', 'guard', 'law_2', 'basic', 'break'],
-      lawB: 'array',
-      formB: 'split',
-      slotsB: ['guard', 'law_1', 'law_2', 'basic', 'break'],
-      feintSlotB: 2,
+      styleA: 'sword_rush',
+      slotsA: ['break', 'law_2', 'basic', 'guard'],
+      styleB: 'iron_array',
+      slotsB: ['guard', 'law_2', 'basic', 'break'],
+      feintSlotB: 1,
       feintTellB: 'shield',
       darkLaws: [],
     },
@@ -340,15 +275,18 @@ export function loadState() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return createFreshState();
     const parsed = JSON.parse(raw);
-    if (!parsed || parsed.version !== 2 || !parsed.creator || !parsed.creator.assets) {
+    if (!parsed || parsed.version !== 3 || !parsed.creator || !parsed.creator.assets) {
       return createFreshState();
     }
     const base = createFreshState();
     const merged = {
       ...base,
       ...parsed,
-      wizard: { ...base.wizard, ...(parsed.wizard || {}) },
-      explorerOptions: { ...base.explorerOptions, ...(parsed.explorerOptions || {}) },
+      wizard: {
+        ...base.wizard,
+        ...(parsed.wizard || {}),
+        extraRareBoost: { ...base.wizard.extraRareBoost, ...(parsed.wizard?.extraRareBoost || {}) },
+      },
       sandboxDuel: { ...base.sandboxDuel, ...(parsed.sandboxDuel || {}) },
     };
     if (!Array.isArray(merged.aiWorlds) || merged.aiWorlds.length === 0) {
@@ -371,11 +309,11 @@ export function saveState(state) {
 
 export function findWorldContext(state, worldId) {
   if (state.activeWorld && state.activeWorld.id === worldId) {
-    return { world: state.activeWorld, creator: state.creator, isPlayerWorld: true };
+    return { world: state.activeWorld, creator: state.creator, isPlayerWorld: true, displayTag: '本尊亲造活界' };
   }
   const ai = state.aiWorlds.find((a) => a.world.id === worldId);
   if (ai) {
-    return { world: ai.world, creator: ai.creator, isPlayerWorld: false, strategyName: ai.strategyName };
+    return { world: ai.world, creator: ai.creator, isPlayerWorld: false, displayTag: ai.displayTag };
   }
   return null;
 }
@@ -383,7 +321,6 @@ export function findWorldContext(state, worldId) {
 export function showToast(msg, tone = 'normal') {
   const stack = document.getElementById('toast-stack');
   if (!stack) return;
-  // 单条覆盖替换，绝不堆叠遮挡主界面
   stack.innerHTML = '';
   const el = document.createElement('div');
   el.className = `toast-item ${tone === 'danger' ? 'danger' : ''}`;
@@ -442,4 +379,4 @@ export function getDarkLawReadableName(id) {
   return DARK_LAW_BY_ID[id]?.name || id;
 }
 
-export { GENESIS_CHOICES, LAW_IDS, LAW_BY_ID };
+export { LAW_IDS, LAW_BY_ID, WORLD_TIER_BY_ID };

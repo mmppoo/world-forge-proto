@@ -1,16 +1,23 @@
 /**
- * 通用回合制脑力 PVP 底座「弈道盘」v2（yidaoKernel.js）
+ * 通用回合制脑力 PVP 底座「弈道盘」v3（yidaoKernel.js）
  *
- * 全面落实四维一审 P0-1 ~ P0-4：
- * - 零透视：chooseAutoIntervention 仅接收与真实玩家完全一致的公开桌面视图（绝不读取 plan.isFeint！）
- * - 真假同池前兆：每类前兆 4 句统一文案池，真招与虚招同池确定性抽取，杜绝背板作弊
- * - 真实读牌桌面：pendingDecision 暴露 5 格槽位轨道（第 1、3 格初始明牌 + 战斗中已出真招自动翻开）
- * - 修复全部死属性与对称核 Bug：space_2 空间错位实装、split 分摊冷却、breach 真实 30% 返蓝、
- *   freeze 前置不耗锦囊不推槽位、counter_interrupt 真打断蓄势/重招/回血、counter_step 100% 免控、
- *   50ms 预算保护、零 Set 全可 JSON 序列化、统一双边命名 choiceByA / choiceByB
+ * 极简化对外体验 + 保留硬核对称战斗数学底盘：
+ * - 对外 10 秒看懂：「选 1 个化身打法 + 排 4 招出招顺序 + 藏 1 手杀招（放假架势诱敌）」
+ * - 彻底砍掉让玩家发懵的「定式 / 锦囊 1 / 锦囊 2」手配表——内部按选定化身打法自动内置合理应对节奏！
+ * - 同时兼容 4 招循环（新默认）与 5 招循环（基准对比），保留 2,000 场对称镜像与 2,700 场十法则循环赛平衡
+ * - 零透视公平盲推桌面、真假同池前兆、武侠修仙大白话临场拆招（硬挡/破盾/闪避/打断）与战报复盘
+ * - 50ms 预算保护、零 Set 全可 JSON 序列化
  */
 
-import { BALANCE, LAW_BY_ID, RING_COUNTER_BONUS, RULE_VERSION, ringRelation } from './laws.js';
+import {
+  BALANCE,
+  COMBAT_STYLE_BY_ID,
+  LAW_BY_ID,
+  RING_COUNTER_BONUS,
+  RULE_VERSION,
+  ringRelation,
+  styleForLaw,
+} from './laws.js';
 
 export const MAX_ROUNDS = BALANCE.maxRounds;
 export const SINGLE_HIT_CAP = BALANCE.singleHitCap;
@@ -18,83 +25,83 @@ export const ROUND_DMG_CAP = BALANCE.roundDmgCap;
 export const QI_MAX = 3;
 
 export const FORMS = {
-  base: { id: 'base', name: '原式', desc: '照旧施展，稳健无代价' },
-  charge: { id: 'charge', name: '蓄势', desc: '先轻后重（初式 0.45x 省半蓝，次式 1.48x 穿防 25%）；若被打断次式跌至 1.05x' },
-  breach: { id: 'breach', name: '破盾', desc: `击盾 1.85x 并在碎盾时挂破防+返还 ${Math.round(BALANCE.breachRefundRatio * 100)}% 耗法；打无盾目标 0.86x` },
-  split: { id: 'split', name: '分摊', desc: `受单次逾 20% 气血重创时将 ${Math.round(BALANCE.splitDeferRatio * 100)}% 伤害延后两回合均摊（隔 1 回合再触发）；下次攻伐 0.90x` },
+  base: { id: 'base', name: '稳打原式', desc: '照常出招，稳健无代价' },
+  charge: { id: 'charge', name: '蓄力重击', desc: '重招先蓄半拍后爆发穿甲，被打断则威力回落' },
+  breach: { id: 'breach', name: '破甲专精', desc: '砸护盾极痛并在碎盾时返还三成法力' },
+  split: { id: 'split', name: '化劲卸伤', desc: '挨重伤时把四成余劲延后两回合慢慢消解' },
 };
 
 export const TACTIC_WHEN = {
-  foe_shield: '敌结灵盾',
-  foe_charge: '敌蓄势重招',
-  self_low: '己半血以下',
-  foe_low: '敌残血时',
-  mp_low: '法力不足',
-  round_1_3: '前三回合',
+  foe_shield: '见敌立盾',
+  foe_charge: '见敌蓄力',
+  self_low: '血量过半下',
+  foe_low: '对手残血',
+  mp_low: '法力告急',
+  round_1_3: '开局前三合',
 };
 
 export const TACTIC_DO = {
-  break_shield: '改用破罡',
-  guard_up: '改用结印',
-  heal_up: '改用回元',
-  burst_heavy: '改用重招',
-  basic_mp: '平击蓄灵',
-  step_evade: '身法游走',
+  break_shield: '改砸破盾重击',
+  guard_up: '改立凝盾守势',
+  heal_up: '改运功回气',
+  burst_heavy: '改轰法则绝招',
+  basic_mp: '改平攻蓄灵',
+  step_evade: '改踏步闪避',
 };
+
+/** 对外极简 4 招选项（玩家排 4 招顺序只看这 4 个大白话招式！） */
+export const SIMPLE_MOVE_IDS = ['basic', 'guard', 'break', 'law_2'];
 
 export const MOVES = {
-  basic: { id: 'basic', name: '平击蓄灵', mp: 0, gainMp: 145, cd: 0, mult: 1.04, tellKind: 'none' },
-  guard: { id: 'guard', name: '结印护身', mp: 55, gainMp: 95, cd: 1, mult: 0.35, shieldPct: 0.15, guardTurns: 1, tellKind: 'shield' },
-  break: { id: 'break', name: '破罡碎盾', mp: 85, gainMp: 0, cd: 1, mult: 1.18, vsShield: 2.25, applyBreak: true, tellKind: 'strike' },
-  step: { id: 'step', name: '身法游走', mp: 65, gainMp: 35, cd: 1, mult: 0.78, evaUp: 0.16, spdUp: 14, tellKind: 'none' },
-  heal: { id: 'heal', name: '运功回元', mp: 145, gainMp: 0, cd: 2, mult: 0, healPct: 0.17, cleanse: 1, tellKind: 'heal' },
-  law_1: { id: 'law_1', name: '轻神通', isLaw: 1 },
-  law_2: { id: 'law_2', name: '重神通', isLaw: 2 },
+  basic: { id: 'basic', name: '平攻蓄灵', shortDesc: '不耗蓝，稳打伤害并回大量法力', mp: 0, gainMp: 145, cd: 0, mult: 1.04, tellKind: 'none' },
+  guard: { id: 'guard', name: '凝盾守势', shortDesc: '立起厚护盾并减伤，稳接重招', mp: 55, gainMp: 95, cd: 1, mult: 0.35, shieldPct: 0.15, guardTurns: 1, tellKind: 'shield' },
+  break: { id: 'break', name: '破盾重击', shortDesc: '专砸护盾（2.25倍碎盾）并挂破甲', mp: 85, gainMp: 0, cd: 1, mult: 1.18, vsShield: 2.25, applyBreak: true, tellKind: 'strike' },
+  step: { id: 'step', name: '踏步游走', shortDesc: '提速拉闪避，打乱敌方节奏', mp: 65, gainMp: 35, cd: 1, mult: 0.78, evaUp: 0.16, spdUp: 14, tellKind: 'none' },
+  heal: { id: 'heal', name: '运功回气', shortDesc: '回血并清掉身上毒伤与减速', mp: 145, gainMp: 0, cd: 2, mult: 0, healPct: 0.17, cleanse: 1, tellKind: 'heal' },
+  law_1: { id: 'law_1', name: '法则快招', shortDesc: '本派轻快法术，耗蓝低冷却短', isLaw: 1 },
+  law_2: { id: 'law_2', name: '法则绝招', shortDesc: '本派压箱重手，威力与特效拉满', isLaw: 2 },
 };
 
-/** 4 种临场变招与克制前兆类型 */
+/** 4 种临场拆招（全武侠修仙大白话，1 秒看懂！） */
 export const INTERVENTIONS = {
-  keep: { id: 'keep', name: '按原招序打', counterKind: null },
-  counter_guard: { id: 'counter_guard', name: '结印守势', counterKind: 'heavy', desc: '硬架重击爆发，减伤并挂破绽蓄真气' },
-  counter_break: { id: 'counter_break', name: '破罡碎盾', counterKind: 'shield', desc: '砸碎护盾阵势，挂破防并蓄真气' },
-  counter_step: { id: 'counter_step', name: '身法闪避', counterKind: 'control', desc: '完全免疫本回合锁身/控制/印记并蓄真气' },
-  counter_interrupt: { id: 'counter_interrupt', name: '抢招打断', counterKind: 'heal', alsoKinds: ['heavy'], desc: '打断运功回元或蓄势重招，令对方露出破绽' },
+  keep: { id: 'keep', name: '照原招打', counterKind: null, desc: '按原定招序出手，省下一次拆招机会' },
+  counter_guard: { id: 'counter_guard', name: '硬挡', counterKind: 'heavy', desc: '架住对方蓄力重手！减伤立小盾，逼出破绽并 +1 真气' },
+  counter_break: { id: 'counter_break', name: '破盾', counterKind: 'shield', desc: '趁对方起盾一击砸碎！削盾破防，逼出破绽并 +1 真气' },
+  counter_step: { id: 'counter_step', name: '闪避', counterKind: 'control', desc: '身形错开躲掉控制暗算！本回合免控并 +1 真气' },
+  counter_interrupt: { id: 'counter_interrupt', name: '打断', counterKind: 'heal', alsoKinds: ['heavy'], desc: '抢先出手打散对方回血或蓄力重招！逼出破绽并 +1 真气' },
 };
 
-/**
- * 真假同池前兆文案库（每类 4 句）：
- * 真招与虚招一律从同一文案池按确定性种子抽取，杜绝句式穿帮与背板作弊！
- */
+/** 真假同池前兆文案库（每类 4 句）：真招与暗藏杀招假架势同池确定性抽取，杜绝穿帮！ */
 export const TELL_POOL = {
   heavy: [
-    '周身灵气骤然内收，沉重杀机凝于一点，眼看便要劈落。',
-    '对方退后半步收拢气息，抬手间风声骤停，重招已至弦上。',
-    '真元如潮涌向掌锋，四周空气微微发颤，蓄势待发。',
-    '衣袂无风自动，一道凛冽威压迎面压来，似要倾力一击。',
+    '对方周身真元猛地向掌心坍缩，空气骤然发沉，眼看一记开山重手就要劈落！',
+    '对方退后半步压低身架，四周风声陡停，沉重杀机直锁你胸口命门！',
+    '凌厉罡气如潮涌向兵锋，脚下青石寸寸龟裂，显然要倾力砸出杀招！',
+    '衣袂无风狂舞，一股泰山压顶般的威压迎面扑来，重击已至弦上！',
   ],
   shield: [
-    '指诀连翻，数道灵纹在身前交错亮起，似要立起厚障。',
-    '对方袖袍轻拂，地气隐隐合拢，一道护身灵光正待成型。',
-    '双掌一合引动周遭灵气内旋，门户渐趋严密如铜墙铁壁。',
-    '符光自脚下漫开，气息转沉转稳，明显打算固守化劲。',
+    '对方双指连点，几道厚重灵纹在身前交错亮起，眼看就要架起护身铁壁！',
+    '袖袍一甩引动地气合拢，浑厚玄光绕身急转，摆明了要凝盾硬守！',
+    '双掌内合将门户封得密不透风，一层凝实灵盾正快速成型！',
+    '脚下符光漫开，对方气息陡然转沉转稳，明显打算固守化劲！',
   ],
   control: [
-    '对方双指并拢，诡谲灵压悄然锁向你周身要害与退路。',
-    '周遭虚空与气机忽然发紧，隐有寒意自侧后方缠绕而来。',
-    '对方目光微凝，数缕无形灵线破空探出，意图封死你的身形。',
-    '气机骤变，一股滞涩森冷的压迫感直逼灵台，避之不及。',
+    '对方眼底冷光一闪，数缕诡谲气机悄无声息锁向你周身退路与关节！',
+    '四周空气忽然黏稠发冷，一股阴寒灵压从侧后方缠绕过来，想封死你身形！',
+    '对方指诀微变，几道无形锁链破空探出，意图先手控住你动弹不得！',
+    '杀气忽敛转为阴冷压迫，直扑你灵台窍穴，避之不及便要吃暗算！',
   ],
   heal: [
-    '气息猛然沉入丹田，周身泛起淡青生机，正欲运功调息。',
-    '对方略退半步垂目内视，损毁的灵光隐隐往回流转愈合。',
-    '掌心浮出温润光华，气血收拢归元，似要趁这空当补足伤势。',
-    '攻势暂歇，一股绵长回元灵机自丹田升腾而起。',
+    '对方攻势忽然一收，气息沉入丹田，周身泛起温润青光，正欲趁机运功疗伤！',
+    '身形略退半步垂目吐纳，身上翻涌的伤口隐隐往回愈合！',
+    '掌心亮起生机灵华，气血倒卷归元，眼看就要把伤势补回去一大截！',
+    '对方放缓架势调息回气，一道绵长回元灵机自丹田升腾而起！',
   ],
   strike: [
-    '身形前倾，一道凌厉锋芒直朝护体薄弱处疾探而来。',
-    '真元聚作一束急刺破空，出招极快，意图抢占先机。',
-    '对方脚尖一点欺身逼近，掌锋带着破风锐劲迎面扫至。',
-    '气机陡然前压，一记干脆利落的直击转瞬即至。',
+    '对方脚尖一点欺身疾进，一记刁钻快招直刺你护体薄弱处！',
+    '锋芒聚作一线破空而来，出招极快极脆，意图抢占先机！',
+    '身形猛地前倾，掌风带着尖锐破空声朝你面门急扫过来！',
+    '气机骤然前压，一记毫不花哨的疾刺转瞬即至！',
   ],
 };
 
@@ -118,20 +125,34 @@ export function createRng(seed) {
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
-export function normalizeSlots(slots) {
-  const fallback = ['law_1', 'guard', 'law_2', 'basic', 'break'];
-  const arr = Array.isArray(slots) && slots.length === 5 ? [...slots] : [...fallback];
-  for (let i = 0; i < 5; i++) {
+/**
+ * 标准化招序：支持新默认 4 招循环（平攻蓄灵/凝盾守势/破盾重击/法则绝招），同时兼容 5 招循环！
+ */
+export function normalizeSlots(slots, preferLen = null) {
+  const len = preferLen || (Array.isArray(slots) && slots.length === 5 ? 5 : 4);
+  const fallback4 = ['guard', 'law_2', 'basic', 'break'];
+  const fallback5 = ['law_1', 'guard', 'law_2', 'basic', 'break'];
+  const fallback = len === 5 ? fallback5 : fallback4;
+  const arr = Array.isArray(slots) && slots.length === len ? [...slots] : [...fallback];
+
+  for (let i = 0; i < len; i++) {
     if (!MOVES[arr[i]]) arr[i] = fallback[i];
-    const prev = arr[(i + 4) % 5];
+    const prev = arr[(i + len - 1) % len];
+    // 防止冷却招连续重复放导致卡手
     if (arr[i] === prev && ['law_2', 'heal', 'guard', 'break'].includes(arr[i])) arr[i] = 'basic';
   }
   return arr;
 }
 
-/** 构造完全对称的标准化参战快照（无 Set，全可 JSON 序列化） */
+/**
+ * 构造完全对称的标准化参战快照（支持极简 styleId 一键套用，也兼容手工 main/slots 传参）
+ */
 export function buildFighterSpec(opts = {}) {
-  const law = LAW_BY_ID[opts.main] || LAW_BY_ID.sword;
+  const style = opts.styleId && COMBAT_STYLE_BY_ID[opts.styleId]
+    ? COMBAT_STYLE_BY_ID[opts.styleId]
+    : (opts.main ? styleForLaw(opts.main) : COMBAT_STYLE_BY_ID.sword_rush);
+
+  const law = LAW_BY_ID[opts.main] || LAW_BY_ID[style.main] || LAW_BY_ID.sword;
   const b = law.statBias;
   const power = Math.max(0.35, Number(opts.power) || 1.0);
   const baseHp = 6000 * power * b.hp;
@@ -139,9 +160,26 @@ export function buildFighterSpec(opts = {}) {
   const baseDef = 780 * power * b.def;
   const hpPct = clamp(opts.hpPct ?? 1, 0.05, 1);
 
+  const rawSlots = Array.isArray(opts.slots) && (opts.slots.length === 4 || opts.slots.length === 5)
+    ? opts.slots
+    : style.defaultSlots;
+  const slots = normalizeSlots(rawSlots, rawSlots.length);
+
+  // 若调用方未显式传 form / tactics，自动按化身打法内置合理攻防节奏（彻底告别手动配定式/锦囊！）
+  const useForm = opts.form && FORMS[opts.form] ? opts.form : (opts.styleId ? style.internalForm : 'base');
+  const useTactics = Array.isArray(opts.tactics)
+    ? opts.tactics.slice(0, 2).map((t) => ({ ...t }))
+    : (opts.styleId ? style.internalTactics.map((t) => ({ ...t })) : []);
+
+  const feintSlot = Number.isInteger(opts.feintSlot) && opts.feintSlot >= 0 && opts.feintSlot < slots.length
+    ? opts.feintSlot
+    : -1;
+
   return {
     id: opts.id || 'fighter',
     name: opts.name || `${law.name}修士`,
+    styleId: opts.styleId || style.id,
+    styleName: style.name,
     main: law.id,
     power,
     maxHp: Math.round(baseHp),
@@ -157,10 +195,10 @@ export function buildFighterSpec(opts = {}) {
     pen: b.pen,
     blk: b.blk,
     eva: b.eva,
-    slots: normalizeSlots(opts.slots),
-    form: FORMS[opts.form] ? opts.form : 'base',
-    tactics: Array.isArray(opts.tactics) ? opts.tactics.slice(0, 2).map((t) => ({ ...t })) : [],
-    feintSlot: Number.isInteger(opts.feintSlot) && opts.feintSlot >= 0 && opts.feintSlot < 5 ? opts.feintSlot : -1,
+    slots,
+    form: useForm,
+    tactics: useTactics,
+    feintSlot,
     feintTell: opts.feintTell && TELL_POOL[opts.feintTell] ? opts.feintTell : 'shield',
     interventionsLeft: Math.max(0, Number(opts.interventions ?? 0)),
     dmgMod: Number(opts.dmgMod ?? 1),
@@ -179,18 +217,22 @@ function deriveStyleTag(spec) {
   if (spec.styleTag) return spec.styleTag;
   const s = spec.slots;
   const guardCount = s.filter((x) => x === 'guard' || x === 'heal').length;
-  if (guardCount >= 2) return '厚盾稳守';
-  if (s[0] === 'law_2' || s[1] === 'law_2') return '前两手强攻';
-  if (spec.feintSlot >= 0) return '虚实难测';
-  return '均衡连招';
+  if (guardCount >= 2) return '稳守反击';
+  if (s[0] === 'law_2' || s[1] === 'law_2') return '抢攻爆发';
+  if (spec.feintSlot >= 0) return '暗藏杀招';
+  return spec.styleName || '均衡连招';
 }
 
 function makeRuntimeUnit(spec, side) {
   const law = LAW_BY_ID[spec.main] || LAW_BY_ID.sword;
-  const u = {
+  const slotLen = spec.slots.length;
+  // 公开桌面记忆：初始只翻开对手的第 1、3 招（index 0, 2）；战斗中用出的盖牌真招会自动翻开
+  const revealedSlots = Array.from({ length: slotLen }, (_, idx) => idx === 0 || idx === 2);
+  return {
     ...spec,
     side,
     law,
+    slotLen,
     styleTag: deriveStyleTag(spec),
     shield: spec.startShieldPct > 0 ? Math.round(spec.maxHp * spec.startShieldPct) : 0,
     qi: 0,
@@ -215,12 +257,10 @@ function makeRuntimeUnit(spec, side) {
     feintsFallen: 0,
     feintsTriggered: 0,
     sigCasts: 0,
-    // 公开桌面记忆：初始只翻开对手的第 1、3 格（index 0, 2）；战斗中用出的盖牌真招会自动翻开
-    revealedSlots: [true, false, true, false, false],
+    revealedSlots,
     observedFeintCount: 0,
     observedMoves: [],
   };
-  return u;
 }
 
 function getMoveDetail(u, moveId) {
@@ -257,7 +297,7 @@ function checkTactic(u, foe, round) {
     if ((u.cds[moveId] || 0) > 0 || u.mp < (mv.mp || 0)) continue;
     u.tacticUsed[i] += 1;
     u.tacticCd = 2;
-    return { moveId, fromTactic: `${TACTIC_WHEN[t.when] || t.when}→${TACTIC_DO[t.do] || t.do}` };
+    return { moveId, fromTactic: `${TACTIC_WHEN[t.when] || t.when}顺手${TACTIC_DO[t.do] || t.do}` };
   }
   return null;
 }
@@ -269,9 +309,8 @@ function pickTellLine(tellKind, seedKey) {
 }
 
 function planUnitAction(u, foe, round, seedPrefix) {
-  // P0-4：被冰冻的单位提前跳过，绝不消耗锦囊次数、不进锦囊 CD、不推进招序槽位！
   if (u.st.freeze) {
-    return { skippedByFreeze: true, moveId: 'frozen', detail: { name: '冰封' }, isFeint: false, tellKind: 'none', realTellKind: 'none', tell: '' };
+    return { skippedByFreeze: true, moveId: 'frozen', detail: { name: '定身冰封' }, isFeint: false, tellKind: 'none', realTellKind: 'none', tell: '' };
   }
 
   if (u.qi >= QI_MAX) {
@@ -303,7 +342,7 @@ function planUnitAction(u, foe, round, seedPrefix) {
     };
   }
 
-  const slotPos = u.slotIdx % 5;
+  const slotPos = u.slotIdx % u.slotLen;
   const rawId = u.slots[slotPos];
   const detail = getMoveDetail(u, rawId);
   const canCast = (u.cds[rawId] || 0) <= 0 && u.mp >= (detail.mp || 0);
@@ -318,20 +357,19 @@ function planUnitAction(u, foe, round, seedPrefix) {
     effectiveFeintTell = alts[slotPos % alts.length];
   }
   const tellKind = isFeint ? effectiveFeintTell : realTellKind;
-  // 真招与虚招共用同一 TELL_POOL 文案池！
   const tell = pickTellLine(tellKind, `${seedPrefix}|slot|${u.side}|${round}|${slotPos}`);
 
   return { moveId: finalId, detail: finalDetail, slotPos, isFeint, realTellKind, tellKind, tell };
 }
 
-/** 构造与人类玩家完全等价的公开桌面信息（严格零隐私泄漏，绝对不含 isFeint / 未翻开盖牌！） */
+/** 构造与人类玩家 100% 等价的公开桌面信息（严格零透视，绝不含 isFeint / 未翻开招式！） */
 function buildPublicPromptView(observer, target, targetPlan, round) {
   const slotsView = target.slots.map((mvId, idx) => {
     if (target.revealedSlots[idx]) {
       const d = getMoveDetail(target, mvId);
       return { index: idx, revealed: true, moveId: mvId, moveName: d.name, tellKind: d.tellKind || 'none' };
     }
-    return { index: idx, revealed: false, moveId: null, moveName: '【盖牌隐藏】', tellKind: null };
+    return { index: idx, revealed: false, moveId: null, moveName: '【暗招未露】', tellKind: null };
   });
 
   return {
@@ -339,7 +377,7 @@ function buildPublicPromptView(observer, target, targetPlan, round) {
     foeName: target.name,
     foeLaw: target.main,
     foeStyleTag: target.styleTag,
-    foeSlotPos: targetPlan.slotPos, // P1-2：锦囊插招或看家招严格保持 -1，不误指常规槽位
+    foeSlotPos: targetPlan.slotPos,
     foeSlotsView: slotsView,
     foeObservedFeintCount: target.observedFeintCount,
     foeRecentMoves: target.observedMoves.slice(-4),
@@ -357,10 +395,7 @@ function buildPublicPromptView(observer, target, targetPlan, round) {
 }
 
 /**
- * 彻底零透视的公平盲推决策 AI（P0-1）：
- * 仅接收公开桌面 `publicView`（与真人玩家屏幕看到的一字不差），严禁读取任何服务端私有字段！
- * - intelligence 高（推理型）：会比对已翻开槽位前兆是否矛盾（抓出虚招并反打真招）、记住对方虚招是否已交过、结合血线与蓄势精打细算；
- * - intelligence 低（莽撞/纯蒙型）：忽略桌面明牌，见前兆就凭直觉盲交变招，容易踩中虚招钓鱼。
+ * 彻底零透视的公平盲推 AI：只读公开桌面 `publicView`（与真人眼睛看到的一字不差！）
  */
 export function chooseAutoIntervention(publicView, intelligence = 0.55, rng = Math.random) {
   if (!publicView || publicView.interventionsLeft <= 0) return 'keep';
@@ -375,16 +410,13 @@ export function chooseAutoIntervention(publicView, intelligence = 0.55, rng = Ma
 
   const slotInfo = publicView.foeSlotPos >= 0 ? publicView.foeSlotsView?.[publicView.foeSlotPos] : null;
 
-  // ① 纯公开逻辑推理：若当前槽位是明牌（第 1/3 格，或第 2 轮已翻开的真招格），对比公开前兆是否与槽位真招矛盾！
+  // ① 纯公开逻辑推理：比对已翻开招位的前兆是否自相矛盾（识破对手暗藏假架势！）
   if (slotInfo && slotInfo.revealed && intelligence >= 0.45) {
     const expectedKind = slotInfo.tellKind;
-    // 若对手满 3 真气放大招（heavy），或锦囊插招，明牌槽位与前兆可能不同
     const likelySig = publicView.foeQi >= QI_MAX;
     if (!likelySig && expectedKind && expectedKind !== tk && expectedKind !== 'none') {
-      // 公开信息直接推导出高度疑似虚招钓鱼！高推理玩家选择不咬钩或直接反抓真招
       if (rng() < clamp(intelligence, 0.45, 0.96)) {
         const realCounter = counterOf(expectedKind);
-        // 有真招对应克制且真招威胁大时直接反手抓真招，否则省变招按原序打避坑！
         if (realCounter !== 'keep' && (expectedKind === 'heavy' || expectedKind === 'heal') && rng() < 0.55) {
           return realCounter;
         }
@@ -396,28 +428,21 @@ export function chooseAutoIntervention(publicView, intelligence = 0.55, rng = Ma
   const directChoice = counterOf(tk);
   if (directChoice === 'keep') return 'keep';
 
-  // ② 盖牌格盲猜阶段（尚未翻开，完全不知道是不是虚招）
   const isHiddenSlot = !slotInfo || !slotInfo.revealed;
   const foeHasUnseenFeint = publicView.foeObservedFeintCount === 0;
 
   if (intelligence >= 0.65) {
-    // 高智商策略：如果对方虚招还没露过面且当前是盖牌格，第 1 轮先谨慎观望 1 次，优先抓明牌格 / 蓄势 / 满真气大招 / 已暴露虚招后的盖牌格！
     if (isHiddenSlot && foeHasUnseenFeint && publicView.round <= 4 && publicView.foeQi < QI_MAX && !publicView.foeCharged) {
       return rng() < 0.25 ? directChoice : 'keep';
     }
-    // 对方已暴露过虚招，或者到了中后期真招威胁大，果断交变招！
     const wantProb = (publicView.foeQi >= QI_MAX || publicView.foeCharged ? 0.92 : 0.72) + (publicView.myHpPct < 0.5 ? 0.14 : 0);
     return rng() < clamp(wantProb, 0.3, 0.96) ? directChoice : 'keep';
   }
 
-  // ③ 低智商 / 莽撞策略：不分析明牌矛盾，第 1 轮见盖牌前兆就爱交变招（极易落入防守方虚招陷阱）
-  const impulsiveProb = 0.78;
-  return rng() < impulsiveProb ? directChoice : 'keep';
+  return rng() < 0.78 ? directChoice : 'keep';
 }
 
-/**
- * 创建弈道盘战斗会话（支持交互停顿 & 全自动复算，内置 50ms 预算保护）。
- */
+/** 创建弈道盘战斗会话（支持手打停顿交互 & 全自动复算，50ms 预算保护） */
 export function createYidaoSession(config) {
   const {
     specA,
@@ -441,7 +466,6 @@ export function createYidaoSession(config) {
   const log = [];
   const startTime = Date.now();
 
-  // 造世界暗法则入场修饰（单一真值源读取 BALANCE.darkLaws）
   const DL = BALANCE.darkLaws;
   if (hasEnvLaw('ni_dan_du')) {
     const applyPoisonStart = (explorer, guard) => {
@@ -449,7 +473,7 @@ export function createYidaoSession(config) {
       if (brokeLaw(explorer, 'ni_dan_du')) {
         const dmg = Math.round(guard.maxHp * DL.ni_dan_du.counterPoisonStartPct);
         guard.hp = Math.max(1, guard.hp - dmg);
-        if (keepLog) log.push({ round: 1, text: `【破律高光 · 毒丹暗投】${explorer.name}先手暗投逆炼毒丹，${guard.name}开局气血倒泻 ${dmg} 点（${Math.round(DL.ni_dan_du.counterPoisonStartPct * 100)}%）！` });
+        if (keepLog) log.push({ round: 1, text: `【破律绝招 · 毒丹暗投】${explorer.name}开打前暗中把逆炼毒丹喂给${guard.name}，当场炸掉他 ${dmg} 点气血（${Math.round(DL.ni_dan_du.counterPoisonStartPct * 100)}%）！` });
       }
     };
     applyPoisonStart(A, B);
@@ -462,13 +486,13 @@ export function createYidaoSession(config) {
       if (brokeLaw(explorer, 'tan_lan_mi_wu')) {
         guard.dmgMod *= (1 - DL.tan_lan_mi_wu.counterGuardWeaken);
         guard.takenMod *= (1 + DL.tan_lan_mi_wu.counterGuardWeaken);
-        if (keepLog) log.push({ round: 1, text: `【破律高光 · 断舍离念】${explorer.name}阵前碎饵破雾，${guard.name}威压倒减 ${Math.round(DL.tan_lan_mi_wu.counterGuardWeaken * 100)}%！` });
+        if (keepLog) log.push({ round: 1, text: `【破律绝招 · 当面碎饵】${explorer.name}阵前震碎假宝反震贪雾，${guard.name}攻防威压反降 ${Math.round(DL.tan_lan_mi_wu.counterGuardWeaken * 100)}%！` });
       } else if (explorer.baitCount > 0) {
         const dmgBoost = 1 + Math.min(0.80, explorer.baitCount * DL.tan_lan_mi_wu.perBaitDmgBoost);
         const takenDiv = 1 + Math.min(0.40, explorer.baitCount * DL.tan_lan_mi_wu.perBaitTakenReduce);
         guard.dmgMod *= dmgBoost;
         guard.takenMod /= takenDiv;
-        if (keepLog) log.push({ round: 1, kind: 'dark_law', law: 'tan_lan_mi_wu', text: `【暗法则 · 贪婪迷雾】${explorer.name}怀揣 ${explorer.baitCount} 件诱饵重宝，${guard.name}威压暴涨 ${Math.round((dmgBoost - 1) * 100)}%！` });
+        if (keepLog) log.push({ round: 1, kind: 'dark_law', law: 'tan_lan_mi_wu', text: `【暗法则 · 贪婪迷雾】${explorer.name}怀里揣着 ${explorer.baitCount} 件诱饵古宝，反而给${guard.name}叠起 +${Math.round((dmgBoost - 1) * 100)}% 杀威！` });
       }
     };
     applyGreed(A, B);
@@ -481,7 +505,7 @@ export function createYidaoSession(config) {
       if (!brokeLaw(explorer, 'yin_guo_xue_shui') && explorer.kills > 0) {
         const extra = Math.min(0.32, explorer.kills * DL.yin_guo_xue_shui.perKillTakenAdd);
         explorer.takenMod *= (1 + extra);
-        if (keepLog) log.push({ round: 1, kind: 'dark_law', law: 'yin_guo_xue_shui', text: `【暗法则 · 因果血税】${explorer.name}身负 ${explorer.kills} 道土著血债，承伤加重 +${Math.round(extra * 100)}%！` });
+        if (keepLog) log.push({ round: 1, kind: 'dark_law', law: 'yin_guo_xue_shui', text: `【暗法则 · 因果血税】${explorer.name}背着 ${explorer.kills} 条土著人命，挨打承伤暴增 +${Math.round(extra * 100)}%！` });
       }
     };
     applyBloodTax(A, B);
@@ -529,8 +553,8 @@ export function createYidaoSession(config) {
     if (hasEnvLaw('ni_dan_du') && !u.isWorldGuard && !brokeLaw(u, 'ni_dan_du') && sourceTag !== 'lifesteal') {
       const poisonDmg = Math.min(Math.round(u.maxHp * SINGLE_HIT_CAP), Math.round(rawAmt * DL.ni_dan_du.reverseMul));
       u.hp = Math.max(0, u.hp - poisonDmg);
-      emit(`【暗法则 · 逆丹毒】${u.name}运功回元引爆丹毒反噬，气血倒泻 ${poisonDmg} 点！`, { kind: 'dark_law', law: 'ni_dan_du' });
-      keyMoments.push(`第 ${round} 回合触发【逆丹毒】，${u.name}疗伤反损 ${Math.round((poisonDmg / u.maxHp) * 100)}% 气血`);
+      emit(`【暗法则 · 逆丹毒】${u.name}刚想运功回血，药力竟化黑炎反噬，倒吐一口黑血损 ${poisonDmg} 点！`, { kind: 'dark_law', law: 'ni_dan_du' });
+      keyMoments.push(`第 ${round} 合踩中【逆丹毒】，${u.name}回血反倒炸伤 ${Math.round((poisonDmg / u.maxHp) * 100)}% 血`);
       return -poisonDmg;
     }
     const woundMul = u.st.wound ? (1 - u.st.wound.pct) : 1;
@@ -549,7 +573,6 @@ export function createYidaoSession(config) {
     if (def.hp <= 0 || rawDamage <= 0) return { hpLoss: 0, totalAbsorbedAndHp: 0, shieldBroken: false };
     let d = rawDamage;
 
-    // P0-4：分摊定式补回 1 回合冷却 coverUntil，防无限延后
     if (!opts.isDebt && !opts.isReflect && def.form === 'split' && round >= def.coverUntil && d > def.maxHp * 0.20) {
       const deferred = d * BALANCE.splitDeferRatio;
       d -= deferred;
@@ -586,7 +609,6 @@ export function createYidaoSession(config) {
 
     if (shieldBroken && att && !opts.isReflect) {
       def.st.break = { turns: 1, pct: 0.20 };
-      // P0-4：breach 破盾返还真实耗法 30%
       if (att.form === 'breach' && opts.mpCost > 0) {
         att.mp = Math.min(att.maxMp, att.mp + Math.round(opts.mpCost * BALANCE.breachRefundRatio));
       }
@@ -609,7 +631,7 @@ export function createYidaoSession(config) {
     const guaranteed = opts.sure || def.openExposed;
     const evaChance = clamp(def.eva + (def.st.evaUp?.pct || 0), 0, 0.42);
     if (!guaranteed && rng() < evaChance) {
-      emit(`${def.name}身形微晃，灵巧避开了${att.name}的「${opts.tag || '攻势'}」。`);
+      emit(`${def.name}身形一错，轻飘飘闪过了${att.name}这招「${opts.tag || '攻势'}」。`);
       return { dmg: 0, hpLoss: 0, missed: true, crit: false };
     }
 
@@ -620,7 +642,6 @@ export function createYidaoSession(config) {
     const K = 900 * att.power;
     let raw = atk * mult * (K / (K + defVal));
 
-    // 双环克制（仅对本道法则神通与看家招触发 9.5% 增伤，普攻不入法则相克）
     const rel = ringRelation(att.main, def.main);
     if (rel === 1 && opts.isLawMove) raw *= (1 + RING_COUNTER_BONUS);
 
@@ -650,7 +671,6 @@ export function createYidaoSession(config) {
       dealt *= 0.90;
       att.splitNextWeak = false;
     }
-    // P0-4：空间错位令目标本回合伤害降 15%
     if (att.st.spaceShift) {
       dealt *= (1 - BALANCE.spaceShiftDmgDrop);
     }
@@ -664,7 +684,7 @@ export function createYidaoSession(config) {
         dealt *= (brokeLaw(att, 'dao_guo_lv') ? 0.86 : DL.dao_guo_lv.firstActorMul);
         if (!att.isWorldGuard && !brokeLaw(att, 'dao_guo_lv') && !att.daoGuoLogged) {
           att.daoGuoLogged = true;
-          emit(`【暗法则 · 倒果律】${att.name}抢占先手遭因果倒悬，威力压至 ${Math.round(DL.dao_guo_lv.firstActorMul * 100)}%！`, { kind: 'dark_law', law: 'dao_guo_lv' });
+          emit(`【暗法则 · 倒果律】${att.name}抢先出招遭天道压制，威力只剩 ${Math.round(DL.dao_guo_lv.firstActorMul * 100)}%！`, { kind: 'dark_law', law: 'dao_guo_lv' });
         }
       } else {
         dealt *= (brokeLaw(att, 'dao_guo_lv') ? DL.dao_guo_lv.counterSecondMul : DL.dao_guo_lv.secondActorMul);
@@ -681,7 +701,6 @@ export function createYidaoSession(config) {
     const total = Math.max(1, Math.round(raw * dealt * taken * variance * lateDmg()));
     const { hpLoss, totalAbsorbedAndHp } = applyDirectDamage(att, def, total, opts);
 
-    // P0-2：血海吸血按含击盾总伤结算（避免遇盾吸 0 血暴毙）
     if (opts.ls && totalAbsorbedAndHp > 0) {
       applyHeal(att, totalAbsorbedAndHp * opts.ls, 'lifesteal');
     }
@@ -700,11 +719,10 @@ export function createYidaoSession(config) {
         const amt = Math.round(u.debts[round]);
         delete u.debts[round];
         applyDirectDamage(null, u, amt, { isDebt: true, pierceShield: true });
-        emit(`${u.name}承接先前分摊余劲，损血 ${amt} 点。`);
+        emit(`${u.name}体内先前的暗劲发作，损血 ${amt} 点。`);
       }
     }
 
-    // P0-2：丹毒吃一半减伤与护盾阻隔（杜绝丹道 89.1% 统治力）
     for (const u of [A, B]) {
       if (u.hp > 0 && u.st.poison) {
         const guardFactor = u.st.guard ? (1 - u.st.guard.pct * 0.5) : 1;
@@ -713,19 +731,18 @@ export function createYidaoSession(config) {
       }
     }
 
-    // 绝灵潮：每 4 回合灵潮骤退（保留 35% 蓝与 40% 盾，与文案 100% 一致）
     if (hasEnvLaw('jue_ling_chao') && round % DL.jue_ling_chao.everySteps === 0) {
       for (const u of [A, B]) {
         if (u.hp <= 0 || u.isWorldGuard) continue;
         if (brokeLaw(u, 'jue_ling_chao')) {
           u.mp = Math.min(u.maxMp, u.mp + DL.jue_ling_chao.counterMpGain);
           u.qi = Math.min(QI_MAX, u.qi + 1);
-          emit(`【破律高光 · 潮汐反吸】第 ${round} 回合绝灵潮退，${u.name}留窍反吸地脉，回法 ${DL.jue_ling_chao.counterMpGain}、真气 +1！`);
+          emit(`【破律绝招 · 潮汐反吸】第 ${round} 合绝灵潮骤退，${u.name}反吸地脉回流，回蓝 ${DL.jue_ling_chao.counterMpGain} 且真气 +1！`);
         } else {
           u.shield = Math.round(u.shield * DL.jue_ling_chao.battleShieldKeep);
           u.mp = Math.round(u.mp * DL.jue_ling_chao.battleMpKeep);
-          emit(`【暗法则 · 绝灵潮】第 ${round} 回合灵潮骤退，${u.name}护盾仅存四成、法力骤枯！`, { kind: 'dark_law', law: 'jue_ling_chao' });
-          keyMoments.push(`第 ${round} 回合遭遇【绝灵潮】，${u.name}盾蓝骤减`);
+          emit(`【暗法则 · 绝灵潮】第 ${round} 合天地灵气骤枯，${u.name}护盾碎去六成、法力见底！`, { kind: 'dark_law', law: 'jue_ling_chao' });
+          keyMoments.push(`第 ${round} 合遇【绝灵潮】，${u.name}盾碎蓝枯`);
         }
       }
     }
@@ -744,14 +761,13 @@ export function createYidaoSession(config) {
     if (actor.hp <= 0 || target.hp <= 0) return;
 
     if (plan.skippedByFreeze) {
-      emit(`${actor.name}被定于时光长河之中，本回合动弹不得（不耗招序与锦囊）。`);
+      emit(`${actor.name}被时光定身动弹不得，白白错过这回合。`);
       return;
     }
 
     actor.acts += 1;
     if (actor.acts % 4 === 0 && actor.qi < QI_MAX) actor.qi += 1;
 
-    // 一旦该单位真实施放了某格招式，自动翻开该格给对手记忆（且若为虚招被识破或触发则记入观察次数）
     if (plan.slotPos >= 0) {
       actor.revealedSlots[plan.slotPos] = true;
       if (plan.isFeint) actor.observedFeintCount += 1;
@@ -762,24 +778,23 @@ export function createYidaoSession(config) {
     let feintPierce = false;
     if (counterOutcome) {
       if (counterOutcome.kind === 'broken') {
-        // P0-3：counter_interrupt 可真实打断回血、蓄势重招（charged===1）及重神通（law_2）
         const interrupted =
           counterOutcome.choice === 'counter_interrupt' &&
           (plan.moveId === 'heal' || plan.detail?.healPct > 0.10 || actor.charged === 1 || plan.moveId === 'law_2');
         if (interrupted && (plan.moveId === 'heal' || plan.detail?.healPct > 0.10)) {
-          emit(`${target.name}抢招打断了${actor.name}的「${plan.detail.name}」，后者运功溃散露了破绽！`);
+          emit(`${target.name}抢招「打断」拍散了${actor.name}的「${plan.detail.name}」，后者气息一乱露出大破绽！`);
           actor.openExposed = true;
           if (actor.charged === 1) actor.charged = 2;
-          if (!plan.fromTactic && !plan.isSig) actor.slotIdx = (actor.slotIdx + 1) % 5;
+          if (!plan.fromTactic && !plan.isSig) actor.slotIdx = (actor.slotIdx + 1) % actor.slotLen;
           return;
         }
         if (counterOutcome.choice === 'counter_step') {
-          target.immuneControlThisRound = true; // P0-3：身法闪避 100% 免疫本回合控制与负面印记！
+          target.immuneControlThisRound = true;
         }
         counterScale = interrupted ? 0.58 : 0.72;
         actor.openExposed = true;
         if (actor.charged === 1) actor.charged = 2;
-        emit(`${target.name}变招「${INTERVENTIONS[counterOutcome.choice].name}」看破来招！${actor.name}攻势受挫且破绽大露！`);
+        emit(`【拆招得手！】${target.name}一记「${INTERVENTIONS[counterOutcome.choice].name}」正克来招！${actor.name}攻势大挫、破绽大露！`);
       } else if (counterOutcome.kind === 'feint_bite') {
         counterScale = 1.52;
         feintPierce = true;
@@ -787,12 +802,11 @@ export function createYidaoSession(config) {
         target.st.break = { turns: 2, pct: 0.25 };
         actor.feintsTriggered += 1;
         target.feintsFallen += 1;
-        emit(`【虚招反咬】${target.name}轻信假前兆交出「${INTERVENTIONS[counterOutcome.choice].name}」，正中${actor.name}圈套！真招穿盾增伤 52% 且破防，${actor.name}真气 +1！`);
-        keyMoments.push(`第 ${round} 回合${target.name}误踩${actor.name}虚招，吃穿盾重击`);
+        emit(`【中了暗招圈套！】${target.name}信了假架势交出「${INTERVENTIONS[counterOutcome.choice].name}」，正撞进${actor.name}怀里！真杀招穿盾增伤 52% 还送对方 +1 真气！`);
+        keyMoments.push(`第 ${round} 合${target.name}中了${actor.name}的暗藏杀招，吃穿盾重创`);
       }
     }
 
-    // 暗法则 · 逆锋劫（单一真值源 DL.ni_feng_jie.recoilPct = 22%）
     if (
       hasEnvLaw('ni_feng_jie') &&
       !actor.isWorldGuard &&
@@ -804,8 +818,8 @@ export function createYidaoSession(config) {
       const recoil = Math.round(actor.maxHp * DL.ni_feng_jie.recoilPct);
       actor.shield = 0;
       actor.hp = Math.max(1, actor.hp - recoil);
-      emit(`【暗法则 · 逆锋劫】${actor.name}首手抢出锋锐重招遭天道反震，护盾碎裂、损血 ${recoil} 点（${Math.round(DL.ni_feng_jie.recoilPct * 100)}%）！`, { kind: 'dark_law', law: 'ni_feng_jie' });
-      keyMoments.push(`第 ${round} 回合触发【逆锋劫】，${actor.name}首手重招遭反噬 ${Math.round(DL.ni_feng_jie.recoilPct * 100)}% 气血`);
+      emit(`【暗法则 · 逆锋劫】${actor.name}首手抢出重锋遭天道倒卷反斩，护盾炸碎、自伤 ${recoil} 点（${Math.round(DL.ni_feng_jie.recoilPct * 100)}%）！`, { kind: 'dark_law', law: 'ni_feng_jie' });
+      keyMoments.push(`第 ${round} 合踩中【逆锋劫】，${actor.name}首手重招反伤 ${Math.round(DL.ni_feng_jie.recoilPct * 100)}% 血`);
     }
 
     if (plan.isSig) {
@@ -834,7 +848,7 @@ export function createYidaoSession(config) {
       if (sig.apply && target.hp > 0 && !target.immuneControlThisRound) {
         target.st[sig.apply.kind] = { turns: sig.apply.turns, pct: sig.apply.pct || 0.2 };
       }
-      emit(`${actor.name}三格真气齐放，施展看家招「${sig.name}」——${sig.line}（伤害 ${res.dmg}${res.crit ? '·会心' : ''}）`);
+      emit(`【三气绝杀 · ${sig.name}】${actor.name}三格真气齐放——${sig.line}（打掉 ${res.dmg}${res.crit ? '·暴击' : ''}）`);
       return;
     }
 
@@ -863,7 +877,7 @@ export function createYidaoSession(config) {
     const mpCost = Math.round((mv.mp || 0) * formMpMul);
     actor.mp = clamp(actor.mp - mpCost + (mv.gainMp || 0), 0, actor.maxMp);
     if (mv.cd > 0) actor.cds[plan.moveId] = mv.cd;
-    if (!plan.fromTactic) actor.slotIdx = (actor.slotIdx + 1) % 5;
+    if (!plan.fromTactic) actor.slotIdx = (actor.slotIdx + 1) % actor.slotLen;
 
     if (mv.healPct) applyHeal(actor, actor.maxHp * mv.healPct, 'skill');
     if (mv.cleanse) {
@@ -881,7 +895,6 @@ export function createYidaoSession(config) {
     let mult = (mv.mult || 0) * formMult;
     if (mv.starScale && actor.stacks.star > 0) {
       mult += mv.starScale * actor.stacks.star;
-      // P0-2：星辰仅消耗 1 层星辉，不砍半！
       actor.stacks.star = Math.max(0, actor.stacks.star - 1);
     }
     if (mv.markScale && target.stacks.mark > 0) {
@@ -926,18 +939,17 @@ export function createYidaoSession(config) {
           target.st[mv.control.kind] = { turns: mv.control.turns };
           if (target.charged === 1) target.charged = 2;
         }
-        // P0-4：space_2 空间错位实装：令目标下回合强制后手且伤害降 15%
         if (mv.spaceShift && canControl && rng() < 0.65 * (1 - target.res * 0.5)) {
           target.st.spaceShift = { turns: 2 };
           emit(`${target.name}陷入空间错位，下回合必失先手且威力减 ${Math.round(BALANCE.spaceShiftDmgDrop * 100)}%！`);
         }
       }
 
-      const tacTag = plan.fromTactic ? `（锦囊·${plan.fromTactic}）` : '';
+      const tacTag = plan.fromTactic ? `（临机变招·${plan.fromTactic}）` : '';
       const feintNote = plan.isFeint ? '（前兆与实招不符，竟是虚招！）' : '';
-      emit(`${actor.name}施展「${mv.name}」${tacTag}，造成 ${res.dmg} 伤害${res.crit ? '（会心）' : ''}${res.blocked ? '（格挡）' : ''}。${feintNote}`);
+      emit(`${actor.name}使出「${mv.name}」${tacTag}，打掉 ${res.dmg} 点血${res.crit ? '（暴击！）' : ''}${res.blocked ? '（被架住大半）' : ''}。${feintNote}`);
     } else {
-      const tacTag = plan.fromTactic ? `（锦囊·${plan.fromTactic}）` : '';
+      const tacTag = plan.fromTactic ? `（临机变招·${plan.fromTactic}）` : '';
       const feintNote = plan.isFeint ? '（前兆与实招不符，竟是虚招！）' : '';
       emit(`${actor.name}运转「${mv.name}」${tacTag}，稳住气机。${feintNote}`);
     }
@@ -954,12 +966,10 @@ export function createYidaoSession(config) {
     const matchesKind = (kind) =>
       picked.counterKind === kind || (Array.isArray(picked.alsoKinds) && picked.alsoKinds.includes(kind));
 
-    // 虚招反咬：进攻方按假前兆交出克制，而真招并非该类
     if (targetPlan.isFeint && matchesKind(targetPlan.tellKind) && !matchesKind(targetPlan.realTellKind)) {
       return { kind: 'feint_bite', choice };
     }
 
-    // 真实命中克制（含 counter_interrupt 打断蓄势重招/回血，或看穿虚招反抓真招！）
     const realKind = targetPlan.isFeint ? targetPlan.realTellKind : targetPlan.tellKind;
     const hitCharged = choice === 'counter_interrupt' && targetActor.charged === 1;
     if (matchesKind(realKind) || hitCharged) {
@@ -973,7 +983,7 @@ export function createYidaoSession(config) {
       return { kind: 'broken', choice };
     }
 
-    emit(`${reactor.name}临场变招「${picked.name}」，但对手路数不对，白耗一次变招机缘。`);
+    emit(`${reactor.name}临场交出「${picked.name}」，可惜猜岔了对手路数，白费一次拆招！`);
     return { kind: 'wasted', choice };
   }
 
@@ -991,33 +1001,30 @@ export function createYidaoSession(config) {
     return buildResult();
   }
 
-  /** P0-3：复盘文案严格读取单一真值源，准确区分同环不相邻 vs 混沌不入环 */
   function buildReview() {
     const lines = [];
-    if (keyMoments.length > 0) lines.push(`关键转折：${keyMoments[0]}。`);
-    else if (A.countersWon > 0) lines.push(`临场读招：${A.name}成功破招 ${A.countersWon} 次，凭破绽与真气掌握了节奏。`);
-    else lines.push(`交锋脉络：激战 ${Math.min(round, MAX_ROUNDS)} 回合，${winner === 'A' ? A.name : B.name}凭招序衔接与血线优势奠定胜局。`);
+    if (keyMoments.length > 0) lines.push(`胜负转折：${keyMoments[0]}。`);
+    else if (A.countersWon > 0) lines.push(`临场拆招：${A.name}成功看破拆招 ${A.countersWon} 次，凭破绽和三气绝杀拿下节奏。`);
+    else lines.push(`交手脉络：苦战 ${Math.min(round, MAX_ROUNDS)} 合，${winner === 'A' ? A.name : B.name}凭更稳的招序和血线优势拿下这局。`);
 
     const rel = ringRelation(A.main, B.main);
     const bonusStr = `${(RING_COUNTER_BONUS * 100).toFixed(1)}%`;
     if (rel === 1) {
-      lines.push(`法则对位：${A.law.name}克制${B.law.name}（+${bonusStr} 增伤），先占天然便宜。`);
+      lines.push(`流派克制：${A.law.name}克制${B.law.name}（绝招增伤 +${bonusStr}），天生占了一截便宜。`);
     } else if (rel === -1) {
-      lines.push(`法则对位：${A.law.name}受${B.law.name}所克（对手 +${bonusStr} 增伤），建议靠破招破绽反打。`);
+      lines.push(`流派克制：${A.law.name}被${B.law.name}克制（对方绝招 +${bonusStr}），只能靠临场拆招打破绽翻盘。`);
     } else if (A.main === 'chaos' || B.main === 'chaos') {
-      lines.push(`法则对位：混沌不入双环克制，${A.law.name}与${B.law.name}无相克加成，纯比招序与虚实。`);
-    } else if (A.law.ring === B.law.ring) {
-      lines.push(`法则对位：${A.law.name}与${B.law.name}同属${A.law.ring}环但非相邻克制位，胜负纯看招序与定式。`);
+      lines.push(`流派克制：混沌独走一格不吃相克，这场纯比 4 招排布与临场眼神。`);
     } else {
-      lines.push(`法则对位：${A.law.name}（${A.law.ring}环）与${B.law.name}（${B.law.ring}环）跨环无相克，胜负纯看脑力博弈。`);
+      lines.push(`流派克制：${A.law.name}与${B.law.name}互不相克，胜负全看排招顺序与拆招时机。`);
     }
 
     if (A.feintsFallen > 0) {
-      lines.push(`复盘建议：本场误踩对手虚招 ${A.feintsFallen} 次，第二轮起比对已翻开槽位前兆即可识破钓鱼。`);
+      lines.push(`复盘提示：这场中了对手 ${A.feintsFallen} 次假架势圈套！第二轮起对照已翻开的招位，前兆对不上号的就是钓鱼暗招。`);
     } else if (winner !== 'A') {
-      lines.push(`复盘建议：可将第 2/3 格调为「破罡碎盾」或挂「敌蓄势重招→改用结印」锦囊防对方爆发。`);
+      lines.push(`复盘提示：可以把「凝盾守势」或「破盾重击」往前排一格，留着拆招专盯对手蓄力重手。`);
     } else {
-      lines.push(`复盘建议：本套 5 格招序与精修「${FORMS[A.form].name}」运转顺畅，可继续沿用。`);
+      lines.push(`复盘提示：这套「${A.styleName}」4 招顺序运转很顺，继续保持！`);
     }
     return lines;
   }
@@ -1030,12 +1037,12 @@ export function createYidaoSession(config) {
       winner,
       rounds: Math.min(round, MAX_ROUNDS),
       A: {
-        id: A.id, name: A.name, main: A.main, hp: A.hp, maxHp: A.maxHp, hpPct: Number((A.hp / A.maxHp).toFixed(3)),
+        id: A.id, name: A.name, main: A.main, styleName: A.styleName, hp: A.hp, maxHp: A.maxHp, hpPct: Number((A.hp / A.maxHp).toFixed(3)),
         mp: A.mp, shield: A.shield, qi: A.qi, dealt: A.dealt,
         interventionsUsed: A.interventionsUsed, countersWon: A.countersWon, feintsFallen: A.feintsFallen, sigCasts: A.sigCasts,
       },
       B: {
-        id: B.id, name: B.name, main: B.main, hp: B.hp, maxHp: B.maxHp, hpPct: Number((B.hp / B.maxHp).toFixed(3)),
+        id: B.id, name: B.name, main: B.main, styleName: B.styleName, hp: B.hp, maxHp: B.maxHp, hpPct: Number((B.hp / B.maxHp).toFixed(3)),
         mp: B.mp, shield: B.shield, qi: B.qi, dealt: B.dealt,
         feintsTriggered: B.feintsTriggered, sigCasts: B.sigCasts,
       },
@@ -1053,7 +1060,6 @@ export function createYidaoSession(config) {
     return null;
   }
 
-  /** P0-4：明确双边命名 choiceByA（A 对 B 的变招）/ choiceByB（B 对 A 的变招） */
   function completeCurrentRound(choiceByA = 'keep', choiceByB = 'keep') {
     const { first, planA, planB } = roundState;
     const outcomeOnB = choiceByA && choiceByA !== 'keep' ? evaluateCounter(B, A, planB, choiceByA) : null;
@@ -1072,7 +1078,6 @@ export function createYidaoSession(config) {
   }
 
   function determineOrder() {
-    // 空间错位强制后手（仅一方中空间错位时生效）
     const shiftA = Boolean(A.st.spaceShift);
     const shiftB = Boolean(B.st.spaceShift);
     if (shiftA && !shiftB) return 'B';
@@ -1142,15 +1147,14 @@ export function createYidaoSession(config) {
       name: B.name,
       main: B.main,
       lawName: B.law.name,
-      form: B.form,
-      formName: FORMS[B.form].name,
+      styleId: B.styleId,
+      styleName: B.styleName,
       styleTag: B.styleTag,
       revealedSlots: B.slots.map((id, idx) => ({
         index: idx,
         revealed: B.revealedSlots[idx],
-        move: B.revealedSlots[idx] ? getMoveDetail(B, id).name : '【盖牌隐藏】',
+        move: B.revealedSlots[idx] ? getMoveDetail(B, id).name : '【暗招未露】',
       })),
-      tacticsCount: B.tactics.length,
       hasFeint: B.feintSlot >= 0,
     };
   }

@@ -1,8 +1,9 @@
 /**
- * 造世界 + 弈道盘双视角沙盒 · 真实 Chrome 端到端全流程点击验收与高清截图（零依赖 CDP）
- * 覆盖：390×844 竖屏单栏 + 1280×800 桌面双栏 + 玄墨金/宣纸朱双主题 + 完整双视角交互 + 手打弈道盘 + 60 场实时模拟。
+ * 造世界 + 弈道盘 V2（引擎 v3）双视角沙盒 · 真实 Chrome 端到端全流程点击验收与高清截图（零依赖 CDP）
+ * 覆盖：390×844 竖屏单栏 + 1280×800 桌面双栏 + 玄墨金/宣纸朱双主题 + 完整双视角交互 + 4 招手打弈道盘 + 60 场实时模拟。
  */
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
@@ -14,6 +15,18 @@ const SHOT_DIR = process.env.SHOT_DIR || path.join(ROOT, 'screenshots');
 fs.mkdirSync(SHOT_DIR, { recursive: true });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const { port } = srv.address();
+      srv.close(() => resolve(port));
+    });
+  });
+}
 
 function findChrome() {
   const candidates = [
@@ -77,7 +90,7 @@ class CDPClient {
       deviceScaleFactor: 2,
       mobile,
     });
-    await sleep(140);
+    await sleep(160);
   }
   async screenshot(name) {
     const outPath = path.join(SHOT_DIR, name);
@@ -107,46 +120,54 @@ async function startLocalServer(port) {
   throw new Error('server.mjs 启动超时');
 }
 
-async function launchChrome() {
+async function launchChromeWithRetry(maxAttempts = 3) {
   const bin = findChrome();
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wf-cdp-'));
-  const port = 9450 + Math.floor(Math.random() * 300);
-  const proc = spawn(bin, [
-    '--headless=new',
-    `--remote-debugging-port=${port}`,
-    `--user-data-dir=${userDataDir}`,
-    '--no-first-run',
-    '--no-default-browser-check',
-    '--disable-gpu',
-    '--window-size=1280,900',
-    'about:blank',
-  ], { stdio: 'ignore' });
+  let lastErr = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wf-cdp-v2-'));
+    const port = await getFreePort();
+    const proc = spawn(bin, [
+      '--headless=new',
+      `--remote-debugging-port=${port}`,
+      `--user-data-dir=${userDataDir}`,
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--disable-gpu',
+      '--window-size=1280,900',
+      'about:blank',
+    ], { stdio: 'ignore' });
 
-  let targets = null;
-  for (let i = 0; i < 60; i++) {
     try {
-      const r = await fetch(`http://127.0.0.1:${port}/json`);
-      if (r.ok) { targets = await r.json(); break; }
-    } catch { /* retry */ }
-    await sleep(100);
+      let targets = null;
+      for (let i = 0; i < 70; i++) {
+        try {
+          const r = await fetch(`http://127.0.0.1:${port}/json`);
+          if (r.ok) { targets = await r.json(); break; }
+        } catch { /* retry */ }
+        await sleep(120);
+      }
+      if (!targets || !targets.length) throw new Error('Chrome CDP 目标列表为空');
+      const pageTarget = targets.find((t) => t.type === 'page') || targets[0];
+      const client = new CDPClient(pageTarget.webSocketDebuggerUrl);
+      await client.connect();
+      await client.send('Page.enable');
+      await client.send('Runtime.enable');
+      await client.send('Log.enable');
+      return { proc, client, userDataDir };
+    } catch (err) {
+      lastErr = err;
+      try { proc.kill('SIGKILL'); } catch { /* ignore */ }
+      try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch { /* ignore */ }
+      await sleep(300);
+    }
   }
-  if (!targets) {
-    proc.kill('SIGKILL');
-    throw new Error('Chrome CDP 连接失败');
-  }
-  const pageTarget = targets.find((t) => t.type === 'page') || targets[0];
-  const client = new CDPClient(pageTarget.webSocketDebuggerUrl);
-  await client.connect();
-  await client.send('Page.enable');
-  await client.send('Runtime.enable');
-  await client.send('Log.enable');
-  return { proc, client, userDataDir };
+  throw lastErr || new Error('Chrome CDP 启动失败');
 }
 
 async function main() {
-  const port = 4149;
+  const port = await getFreePort();
   const serverProc = await startLocalServer(port);
-  const { proc: chromeProc, client, userDataDir } = await launchChrome();
+  const { proc: chromeProc, client, userDataDir } = await launchChromeWithRetry(3);
   const consoleErrors = [];
   const pageErrors = [];
   const shots = [];
@@ -185,7 +206,7 @@ async function main() {
       return true;
     })()`);
     if (!ok) throw new Error(`点击失败或按钮不可用：${label} (${selector})`);
-    await sleep(180);
+    await sleep(190);
   };
 
   try {
@@ -193,103 +214,117 @@ async function main() {
     await client.send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
     await sleep(600);
     await client.eval(`localStorage.clear(); location.reload();`);
-    await sleep(700);
+    await sleep(750);
 
-    // 1. 造物主开天向导（390×844 玄墨金）
+    // 1. 造物主开天立界台（390×844 玄墨金）
     await assertPageClean('01_creator_setup_390');
     shots.push(await client.screenshot('01_creator_setup_390.png'));
 
-    // 选二阶中千世界 + 点选开天立界
-    await clickSel('[data-wiz-tier="tier2"]', '选二阶世界');
-    await clickSel('[data-wiz-invest="standard"]', '选标准均衡投入');
-    await clickSel('#btn-create-world', '耗资开天辟立新界');
+    // 择半日中界 + 重注 130% + 单项稀缺加注 + 开天辟地
+    await clickSel('[data-wiz-tier="tier2"]', '择半日中界');
+    await clickSel('[data-wiz-invest="heavy"]', '择重注130%');
+    await clickSel('[data-boost-inc="world_origin"]', '加注世界本源');
+    await clickSel('#btn-create-world', '开天辟地·封门养界');
 
-    // 点完 3 道创世天启抉择
-    await clickSel('[data-genesis-choice="0:sacrifice_yield"]', '第一天启');
-    await clickSel('[data-genesis-choice="1:gain_authority"]', '第二天启');
-    await clickSel('[data-genesis-choice="2:iron_wall"]', '第三天启');
+    // 推进 1 小时看老祖实时破境，再点完 3 道点名活人的《天道抉择》
+    await clickSel('[data-act="clock-plus-1"]', '推进1小时封门发育');
+    for (let i = 0; i < 3; i++) {
+      const hasChoice = await client.eval(`Boolean(document.querySelector('[data-genesis-choice]'))`);
+      if (hasChoice) await clickSel('[data-genesis-choice]', `天道抉择#${i + 1}`);
+    }
 
-    // 洞开界门 → 投入 5 人混合大军 → 推进 1 轮机器人 → 降真劫云预警
-    await clickSel('[data-act="clock-to-open"]', '即刻洞开界门');
-    await clickSel('[data-act="spawn-5-bots"]', '一键投入5人混合大军');
-    await clickSel('[data-act="step-all-bots"]', '推进1轮机器人行动');
-    await clickSel('[data-act="step-all-bots"]', '再推进1轮机器人行动');
-    await clickSel('[data-act="cast-real-trib"]', '降紫霄真劫云预警');
+    // 封门圆满开界门 → 一键投放 5 人混合大军 → 演进 2 轮 → 降紫霄真劫云
+    await clickSel('[data-act="clock-to-open"]', '封门圆满·立即开界门');
+    await clickSel('[data-act="spawn-5-bots"]', '一键投放5人混合大军');
+    await clickSel('[data-act="step-all-bots"]', '演进一轮界内风波#1');
+    await clickSel('[data-act="step-all-bots"]', '演进一轮界内风波#2');
+    const canTrib = await client.eval(`Boolean(document.querySelector('[data-act="cast-real-trib"]:not([disabled])'))`);
+    if (canTrib) await clickSel('[data-act="cast-real-trib"]', '降紫霄真劫云');
     await client.eval('window.scrollTo(0, 0)');
     await sleep(160);
 
-    // 2. 造物主守界实况控制台（390×844）
-    await assertPageClean('02_creator_console_390');
-    shots.push(await client.screenshot('02_creator_console_390.png'));
+    // 2. 造物主活世界全景与天道实况镜（390×844）
+    await assertPageClean('02_creator_liveworld_390');
+    shots.push(await client.screenshot('02_creator_liveworld_390.png'));
 
-    // 3. 切至【降临者 · 诸天万界星图】
+    // 3. 切至【降临者 · 诸天万界星图】并严格防泄密校验
     await clickSel('[data-tab="explorer"]', '切至降临者诸天星图');
     await client.eval('window.scrollTo(0, 0)');
-    await sleep(160);
-    // 验证星图卡片数量 >= 3（1 自造活界 + 2 AI 世界）且不泄露暗法则真名
+    await sleep(180);
     const starCheck = await client.eval(`(() => ({
       worlds: document.querySelectorAll('[data-star-world]').length,
       text: document.body.innerText,
     }))()`);
     if (starCheck.worlds < 3) throw new Error(`诸天星图世界数量不足：${starCheck.worlds}`);
-    if (starCheck.text.includes('逆丹毒') || starCheck.text.includes('伪道宗门')) {
-      throw new Error('星图违背盲盒原则：泄露了暗法则真名！');
+    const forbidden = ['逆丹毒', '伪道宗门', '均衡钓鱼型', '贪财型', '龟缩薄投'];
+    for (const bad of forbidden) {
+      if (starCheck.text.includes(bad)) {
+        throw new Error(`星图违背盲盒/去开发术语铁律：页面出现禁用词「${bad}」！`);
+      }
     }
     await assertPageClean('03_starmap_390');
     shots.push(await client.screenshot('03_starmap_390.png'));
 
-    // 4. 分神降生进入自己造的活世界并走三幕异界修仙
+    // 4. 分神降生本尊活界，走 3 张古风异界遭遇事件卡！
     await clickSel('#btn-enter-world', '分神降生此界');
-    await clickSel('[data-exp-join="2"]', '拜入破败旧道遗脉');
-    await clickSel('[data-exp-step="read_clues"]', '探查残碑与异象');
-    await clickSel('[data-exp-step="cultivate_steady"]', '稳健闭关冲境');
-    await clickSel('[data-exp-step="explore"]', '游历探宝');
+    for (let s = 0; s < 3; s++) {
+      const hasTrib = await client.eval(`Boolean(document.querySelector('[data-trib-resp]'))`);
+      if (hasTrib) {
+        await clickSel('[data-trib-resp="sect_shelter"]', '拆解天劫');
+      }
+      const hasChoice = await client.eval(`Boolean(document.querySelector('[data-event-choice]'))`);
+      if (hasChoice) {
+        await clickSel('[data-event-choice]', `异界遭遇事件抉择#${s + 1}`);
+      }
+    }
     await client.eval('window.scrollTo(0, 0)');
-    await sleep(160);
-    await assertPageClean('04_explorer_3acts_390');
-    shots.push(await client.screenshot('04_explorer_3acts_390.png'));
+    await sleep(180);
+    await assertPageClean('04_explorer_story_390');
+    shots.push(await client.screenshot('04_explorer_story_390.png'));
 
-    // 5. 手打攻打阵眼 → 拉起全局可视化手打「弈道盘」弹窗！
-    await clickSel('[data-assault-node="0"]', '手打破青龙镇灵阵眼');
+    // 5. 手打上门挑战护界老祖 → 拉起 4 招手打弈道盘弹窗！
+    const hasGuardianBtn = await client.eval(`Boolean(document.querySelector('[data-assault-guardian]:not([disabled])'))`);
+    if (hasGuardianBtn) {
+      await clickSel('[data-assault-guardian]:not([disabled])', '手打挑战本土护界老祖');
+    } else {
+      await clickSel('[data-tab="sandbox"]', '切沙盘开1v1');
+      await clickSel('#btn-launch-duel', '拉起弈道盘1v1');
+    }
     await sleep(220);
     await assertPageClean('05_yidao_battle_390');
     shots.push(await client.screenshot('05_yidao_battle_390.png'));
 
-    // 在手打弈道盘中亲手点 1 次临场变招，再点一键自动打完 + 收剑定局！
+    // 在 4 招弈道盘里亲手点 1 次临场拆招，再点「一键自动打完本场」（复用 chooseAutoIntervention）+ 收剑定局！
     const hasCounterBtn = await client.eval(`Boolean(document.querySelector('[data-choice="counter_guard"]'))`);
-    if (hasCounterBtn) {
-      await clickSel('[data-choice="counter_guard"]', '亲手点击临场变招');
-    }
+    if (hasCounterBtn) await clickSel('[data-choice="counter_guard"]', '亲手点击硬挡减伤');
     const hasAutoBtn = await client.eval(`Boolean(document.querySelector('[data-yidao="auto-finish"]'))`);
-    if (hasAutoBtn) {
-      await clickSel('[data-yidao="auto-finish"]', '一键自动打完本场');
-    }
+    if (hasAutoBtn) await clickSel('[data-yidao="auto-finish"]', '一键自动打完本场');
     await clickSel('[data-yidao="commit-close"]', '收剑定局结算战果');
     await sleep(180);
 
-    // 6. 切至【沙盘推演 · 弈道盘切磋与 600 场模拟报告】并实跑 60 场即时模拟
+    // 6. 切至【沙盘 · 弈道盘】并现场真跑 60 场即时模拟
     await clickSel('[data-tab="sandbox"]', '切至沙盘推演');
-    await sleep(300);
-    await clickSel('#btn-run-live-sim', '浏览器实跑60场即时模拟');
-    await sleep(250);
+    await sleep(280);
+    await clickSel('#btn-run-live-sim', '浏览器现场真跑60场模拟');
+    await sleep(260);
     await client.eval(`(() => {
       const el = document.querySelector('.jade-card');
       if (el) el.scrollIntoView({ block: 'start', behavior: 'instant' });
-      window.scrollBy(0, -110);
+      window.scrollBy(0, -100);
     })()`);
     await sleep(160);
-    await assertPageClean('06_sim_dashboard_390');
-    shots.push(await client.screenshot('06_sim_dashboard_390.png'));
+    await assertPageClean('06_sandbox_sim_390');
+    shots.push(await client.screenshot('06_sandbox_sim_390.png'));
 
-    // 7. 桌面宽屏双栏（1280×800）验收：切回造物主守界实况
-    await clickSel('[data-tab="creator"]', '切回造物主视图');
+    // 7. 桌面宽屏双栏（1280×800）验收：切回造物主活世界全景
+    await clickSel('[data-tab="creator"]', '切回造物主活世界');
     await client.setViewport(1280, 800, false);
     await client.eval('window.scrollTo(0, 0)');
     await sleep(220);
     await assertPageClean('07_desktop_dual_1280');
     shots.push(await client.screenshot('07_desktop_dual_1280.png'));
 
-    // 8. 切回 390×844 并一键切换「宣纸朱」浅色古风皮肤
+    // 8. 切回 390×844 并切至「宣纸朱」浅色古风皮肤
     await client.setViewport(390, 844, true);
     await clickSel('#btn-theme-toggle', '切至宣纸朱皮肤');
     await client.eval('window.scrollTo(0, 0)');
