@@ -63,8 +63,21 @@ import {
 const MAX_CHRONICLE = 90;
 const MAX_RUMORS = 64;
 const MAX_FALLEN_NPCS = 40;
+const AUTH_EPS = 1e-6;
 const WORLD_PREFIXES = ['太虚', '青冥', '紫霄', '玄黄', '赤明', '鸿蒙', '沧澜', '玉衡', '幽篁', '扶摇'];
 const WORLD_SUFFIXES = ['大界', '古界', '灵原', '道域', '仙庭', '玄天', '劫墟', '山河'];
+
+function roundAuth(val) {
+  return Number(Number(val || 0).toFixed(2));
+}
+
+function hasAuthority(world, cost) {
+  return (Number(world.authorityPoints) || 0) + AUTH_EPS >= cost;
+}
+
+function spendAuthority(world, cost) {
+  world.authorityPoints = roundAuth(Math.max(0, (Number(world.authorityPoints) || 0) - cost));
+}
 
 function clamp(v, lo, hi) {
   return Math.min(hi, Math.max(lo, v));
@@ -375,7 +388,7 @@ export function createSimWorld(creator, opts = {}) {
     yieldMult,
     naturalAuraPoolMaxYi,
     naturalAuraPoolRemainingYi: naturalAuraPoolMaxYi,
-    authorityPoints: resolved.initAuthority,
+    authorityPoints: roundAuth(resolved.initAuthority),
     maxAuthorityPoints: 4.0,
     interventionsUsed: 0,
     fakeTribUsed: 0,
@@ -581,6 +594,7 @@ export function simulateEpoch(world, rngOverride = null) {
 
   // ---------------- 1. 活人物寿元流逝、闭关破境与坐化 ----------------
   const toAgeDie = [];
+  const epochBreakthroughs = [];
   for (const npc of [...world.npcs]) {
     if (!npc.alive) continue;
     const reg = world.regions.find((r) => r.id === npc.regionId);
@@ -621,12 +635,39 @@ export function simulateEpoch(world, rngOverride = null) {
       world.simStats.breakthroughs += 1;
       npc.history.push(`第 ${fmtYear(world.currentYear)}，闭关破入【${rm.name}】！`);
       if (npc.realmIdx >= apexIdx - 1) {
-        addChronicle(world, `第 ${fmtYear(world.currentYear)}，${sect?.name || '散修'}${npc.name}破境【${rm.name}】，威震${reg?.name || '六域'}！`, 'breakthrough');
+        epochBreakthroughs.push({
+          npcName: npc.name,
+          sectName: sect?.name || '散修',
+          realmIdx: npc.realmIdx,
+          realmName: rm.name,
+          regName: reg?.name || '六域',
+        });
       }
     }
 
     if (npc.age >= npc.maxAge) {
       toAgeDie.push({ npc, shortLived: false });
+    }
+  }
+
+  // 编年史精炼防刷屏：每纪元合并同年份高境破境流水账，最多记 1 条代表性突破
+  if (epochBreakthroughs.length > 0) {
+    epochBreakthroughs.sort((a, b) => b.realmIdx - a.realmIdx);
+    const top = epochBreakthroughs[0];
+    if (epochBreakthroughs.length === 1) {
+      addChronicle(
+        world,
+        `第 ${fmtYear(world.currentYear)}，${top.sectName}${top.npcName}破境【${top.realmName}】，威震${top.regName}！`,
+        'breakthrough'
+      );
+    } else {
+      const second = epochBreakthroughs[1];
+      const suffix = epochBreakthroughs.length > 2 ? `等 ${epochBreakthroughs.length} 位奇才` : '';
+      addChronicle(
+        world,
+        `第 ${fmtYear(world.currentYear)}，${top.sectName}${top.npcName}与${second.npcName}${suffix}相继破境【${top.realmName}】，一时英杰辈出！`,
+        'breakthrough'
+      );
     }
   }
 
@@ -990,7 +1031,7 @@ export function getCoreDefenseStatus(world) {
   const tier = WORLD_TIER_BY_ID[world.tierId] || WORLD_TIERS[0];
   const elderPowerBoost = (coreGuardAlive ? 0.045 : 0) + aliveElderCount * 0.014;
   const darkLawAuraBoost = Math.min(0.095, world.darkLaws.length * 0.026);
-  const investDefenseBias = world.investTierId === 'allin' ? 0.01 : (world.investTierId === 'thin' || world.investTierId === 'light' ? -0.11 : 0.065);
+  const investDefenseBias = world.investTierId === 'allin' ? 0.01 : (world.investTierId === 'thin' || world.investTierId === 'light' ? -0.12 : 0.095);
   const avatarPower = Number(
     (
       tier.baseCreatorPower *
@@ -1027,7 +1068,7 @@ export function buildCreatorAvatarSpec(world, opts = {}) {
     startShieldPct: opts.isIntercept ? 0.08 : def.startShieldPct,
     isWorldGuard: true,
     role: 'creator_avatar',
-    interventions: 0,
+    interventions: Number(opts.interventions ?? 0),
   });
 }
 
@@ -1067,11 +1108,11 @@ export function advanceWorldClock(world, creator, deltaHours = 1) {
     );
   }
 
-  // 3. 开放期自然回复少量天道权柄
+  // 3. 开放期自然回复天道权柄（提速至每小时 +0.35，杜绝中后期干等）
   if ((world.phase === 'open' || world.phase === 'rush') && world.clockHour > prevHour) {
     const openDelta = Math.max(0, world.clockHour - Math.max(prevHour, world.sealHours));
-    const regen = Math.max(0, Math.min(deltaHours, openDelta)) * 0.16;
-    world.authorityPoints = Number(Math.min(world.maxAuthorityPoints, world.authorityPoints + regen).toFixed(2));
+    const regen = Math.max(0, Math.min(deltaHours, openDelta)) * 0.35;
+    world.authorityPoints = roundAuth(Math.min(world.maxAuthorityPoints, world.authorityPoints + regen));
   }
 
   // 4. 进入末劫闭门期（只出不进）
@@ -1101,11 +1142,13 @@ export function extractWorld(world, creator) {
   for (const exp of world.explorers) {
     if (exp.status === 'active') {
       exp.status = 'evacuated';
-      const takeYi = Number((exp.lootValueYi * (1 - BALANCE.economy.retreatTollRatio)).toFixed(2));
-      const tollYi = Number((exp.lootValueYi - takeYi).toFixed(2));
+      const keepLootYi = Number((exp.lootValueYi * (1 - BALANCE.economy.retreatTollRatio)).toFixed(2));
+      const tollYi = Number((exp.lootValueYi - keepLootYi).toFixed(2));
+      exp.keepLootYi = keepLootYi;
+      exp.retreatTollYi = tollYi;
       world.economyLedger.retreatTollBurnedYi = Number((world.economyLedger.retreatTollBurnedYi + tollYi).toFixed(2));
-      world.economyLedger.explorersTotalGotYi = Number((world.economyLedger.explorersTotalGotYi + takeYi).toFixed(2));
-      exp.finalGotYi = Number((takeYi + exp.intelEarnedYi).toFixed(2));
+      world.economyLedger.explorersTotalGotYi = Number((world.economyLedger.explorersTotalGotYi + keepLootYi).toFixed(2));
+      exp.finalGotYi = Number((keepLootYi + exp.intelEarnedYi).toFixed(2));
       exp.netProfitYi = Number((exp.finalGotYi - exp.ticketPaidYi - exp.intelSpentYi).toFixed(2));
     }
   }
@@ -1197,10 +1240,10 @@ export function creatorGodAction(world, creator, action = {}) {
   if (world.phase === 'sealing') {
     if (kind === 'bless_npc') {
       const cost = 0.8;
-      if (world.authorityPoints < cost) return { ok: false, reason: '天道权柄不足（需 0.8 点）' };
+      if (!hasAuthority(world, cost)) return { ok: false, reason: '天道权柄不足（需 0.8 点）' };
       const npc = world.npcs.find((n) => n.id === action.npcId && n.alive);
       if (!npc) return { ok: false, reason: '未找到该在世本土修士' };
-      world.authorityPoints = Number((world.authorityPoints - cost).toFixed(2));
+      spendAuthority(world, cost);
       world.interventionsUsed += 1;
       npc.blessedCount += 1;
       if (npc.realmIdx < world.simSchedule.apexRealmIdx) {
@@ -1218,10 +1261,10 @@ export function creatorGodAction(world, creator, action = {}) {
 
     if (kind === 'aura_surge') {
       const cost = 0.8;
-      if (world.authorityPoints < cost) return { ok: false, reason: '天道权柄不足（需 0.8 点）' };
+      if (!hasAuthority(world, cost)) return { ok: false, reason: '天道权柄不足（需 0.8 点）' };
       const reg = world.regions.find((r) => r.id === action.regionId);
       if (!reg) return { ok: false, reason: '未找到目标疆域' };
-      world.authorityPoints = Number((world.authorityPoints - cost).toFixed(2));
+      spendAuthority(world, cost);
       world.interventionsUsed += 1;
       reg.aura = clamp(reg.aura + 18, 30, 140);
       reg.auraSurged += 1;
@@ -1238,9 +1281,9 @@ export function creatorGodAction(world, creator, action = {}) {
 
     if (kind === 'trigger_calamity') {
       const cost = 1.0;
-      if (world.authorityPoints < cost) return { ok: false, reason: '天道权柄不足（需 1.0 点）' };
+      if (!hasAuthority(world, cost)) return { ok: false, reason: '天道权柄不足（需 1.0 点）' };
       const reg = world.regions.find((r) => r.id === action.regionId) || world.regions[0];
-      world.authorityPoints = Number((world.authorityPoints - cost).toFixed(2));
+      spendAuthority(world, cost);
       world.interventionsUsed += 1;
       // 挑动该域与邻域宗门混战洗牌，并锤炼幸存者
       const defender = world.sects.find((s) => s.id === reg.ownerSectId && s.alive);
@@ -1275,7 +1318,7 @@ export function creatorGodAction(world, creator, action = {}) {
   if (kind === 'trib_real' || kind === 'trib_fake') {
     const isFake = kind === 'trib_fake';
     const cost = isFake ? 0.5 : 1.0;
-    if (world.authorityPoints < cost) return { ok: false, reason: `天道权柄不足（需 ${cost} 点）` };
+    if (!hasAuthority(world, cost)) return { ok: false, reason: `天道权柄不足（需 ${cost} 点）` };
     if (isFake && world.fakeTribUsed >= 2) return { ok: false, reason: '本界虚张声势假劫云已达上限（2 次）' };
     const exp = world.explorers.find((e) => e.id === action.targetId && e.status === 'active');
     if (!exp) return { ok: false, reason: '未找到活跃中的域外降临者' };
@@ -1285,7 +1328,7 @@ export function creatorGodAction(world, creator, action = {}) {
       return { ok: false, reason: '两次雷劫之间须至少间隔 3 步' };
     }
 
-    world.authorityPoints = Number((world.authorityPoints - cost).toFixed(2));
+    spendAuthority(world, cost);
     world.interventionsUsed += 1;
     if (isFake) world.fakeTribUsed += 1;
     exp.tribCount += 1;
@@ -1303,11 +1346,11 @@ export function creatorGodAction(world, creator, action = {}) {
 
   if (kind === 'bless_elder') {
     const cost = 1.0;
-    if (world.authorityPoints < cost) return { ok: false, reason: '天道权柄不足（需 1.0 点）' };
+    if (!hasAuthority(world, cost)) return { ok: false, reason: '天道权柄不足（需 1.0 点）' };
     const elder = world.npcs.find((n) => n.id === action.npcId && n.alive && !n.defeatedByInvader);
     if (!elder) return { ok: false, reason: '未找到在世本土修士' };
     if (elder.openBlessed) return { ok: false, reason: '该老祖开放期已接受过天道赐法' };
-    world.authorityPoints = Number((world.authorityPoints - cost).toFixed(2));
+    spendAuthority(world, cost);
     world.interventionsUsed += 1;
     elder.openBlessed = true;
     elder.blessedCount += 1;
@@ -1320,12 +1363,12 @@ export function creatorGodAction(world, creator, action = {}) {
 
   if (kind === 'avatar_intercept') {
     const cost = 1.4;
-    if (world.authorityPoints < cost) return { ok: false, reason: '天道权柄不足（需 1.4 点）' };
+    if (!hasAuthority(world, cost)) return { ok: false, reason: '天道权柄不足（需 1.4 点）' };
     const exp = world.explorers.find((e) => e.id === action.targetId && e.status === 'active');
     if (!exp) return { ok: false, reason: '未找到活跃中的域外降临者' };
     if (exp.avatarInterceptedCount >= 1) return { ok: false, reason: '对同一降临者最多化身亲临截杀 1 次' };
 
-    world.authorityPoints = Number((world.authorityPoints - cost).toFixed(2));
+    spendAuthority(world, cost);
     world.interventionsUsed += 1;
     exp.avatarInterceptedCount += 1;
 
@@ -1343,8 +1386,57 @@ export function creatorGodAction(world, creator, action = {}) {
       kills: exp.nativeKills,
       role: 'explorer',
     });
-    const avatarSpec = buildCreatorAvatarSpec(world, { isIntercept: true });
+    const avatarSpec = buildCreatorAvatarSpec(world, {
+      isIntercept: true,
+      interventions: action.interactive ? 2 : 0,
+    });
     const fightSeed = `${world.seed}|intercept|${exp.id}|${exp.steps}`;
+
+    /** 统一标准化结算：标准口径为 A=入侵者, B=造物主化身；若 swapSession(A=化身, B=入侵者) 则严格翻转 winner 与 hpPctA ↔ hpPctB */
+    const finalizeIntercept = (rawRes, isSwapped = false) => {
+      const rawWinner = rawRes?.winner;
+      const rawHpA = rawRes?.A?.hpPct ?? rawRes?.finalHpPctA ?? 0;
+      const rawHpB = rawRes?.B?.hpPct ?? rawRes?.finalHpPctB ?? 0;
+      const stdWinner = isSwapped ? (rawWinner === 'A' ? 'B' : 'A') : rawWinner;
+      const invHpPct = isSwapped ? rawHpB : rawHpA;
+      const avatarHpPct = isSwapped ? rawHpA : rawHpB;
+
+      const stdRes = isSwapped
+        ? {
+            ...rawRes,
+            winner: stdWinner,
+            A: rawRes?.B ? { ...rawRes.B, hpPct: invHpPct } : { hpPct: invHpPct },
+            B: rawRes?.A ? { ...rawRes.A, hpPct: avatarHpPct } : { hpPct: avatarHpPct },
+            finalHpPctA: invHpPct,
+            finalHpPctB: avatarHpPct,
+          }
+        : {
+            ...rawRes,
+            finalHpPctA: invHpPct,
+            finalHpPctB: avatarHpPct,
+          };
+
+      if (stdWinner === 'B') {
+        // 造物主化身截杀大胜：若敌方已倒（或手打截杀胜出）严格置 0 当场击杀并结算押金反哺，绝不把造物主余血写给敌人！
+        if (isSwapped || invHpPct <= 0.08) {
+          exp.hpPct = 0;
+          killExplorerInWorld(world, creator, exp, '遭造物主天道化身亲临截杀身陨');
+        } else {
+          exp.hpPct = Number(clamp(invHpPct, 0, 1).toFixed(3));
+          exp.log.push(`【天道化身截杀】造物主亲临${REGION_BY_ID[exp.regionId].name}截杀，拼死遁逃重伤仅剩 ${Math.round(exp.hpPct * 100)}% 血！`);
+        }
+        const msg = `【化身亲临截杀】天道化身在${REGION_BY_ID[exp.regionId].name}${exp.status === 'dead' ? `当场斩杀域外客「${exp.name}」，押金已反哺界心！` : `重创域外客「${exp.name}」（余血 ${Math.round(exp.hpPct * 100)}%）！`}`;
+        world.godActionsLog.push({ hour: world.clockHour, kind, targetId: exp.id, text: msg });
+        return { ok: true, wonByCreator: true, fightResult: stdRes, explorer: exp, text: msg };
+      }
+
+      exp.hpPct = Number(clamp(invHpPct, 0.15, 1.0).toFixed(3));
+      exp.power = Number((exp.power * 1.04).toFixed(3));
+      exp.log.push(`【击退天道化身】竟在${REGION_BY_ID[exp.regionId].name}硬生生击退造物主截杀化身，气势大涨！`);
+      const msg = `【化身截杀失利】域外客「${exp.name}」悍然击退截杀化身（余血 ${Math.round(exp.hpPct * 100)}%），继续逼近界心！`;
+      world.godActionsLog.push({ hour: world.clockHour, kind, targetId: exp.id, text: msg });
+      return { ok: true, wonByCreator: false, fightResult: stdRes, explorer: exp, text: msg };
+    };
 
     if (action.interactive) {
       const session = createYidaoSession({
@@ -1355,7 +1447,13 @@ export function creatorGodAction(world, creator, action = {}) {
         interactive: true,
         autoIntelligenceB: exp.combatIntelligence ?? 0.6,
       });
-      return { ok: true, interactiveSession: session, explorer: exp };
+      return {
+        ok: true,
+        interactiveSession: session,
+        swapSession: true,
+        explorer: exp,
+        finalize: (battleResult) => finalizeIntercept(battleResult, true),
+      };
     }
 
     const res = runYidaoFight({
@@ -1367,26 +1465,7 @@ export function creatorGodAction(world, creator, action = {}) {
       tieBreak: 'defender',
       keepLog: true,
     });
-
-    if (res.winner === 'B') {
-      // 造物主化身截杀得手：重创或当场斩杀降临者
-      exp.hpPct = Number(Math.max(0, exp.hpPct - 0.58).toFixed(3));
-      if (exp.hpPct <= 0.08) {
-        killExplorerInWorld(world, creator, exp, '遭造物主天道化身亲临截杀身陨');
-      } else {
-        exp.log.push(`【天道化身截杀】造物主亲临${REGION_BY_ID[exp.regionId].name}截杀，拼死遁逃重伤仅剩 ${Math.round(exp.hpPct * 100)}% 血！`);
-      }
-      const msg = `【化身亲临截杀】天道化身在${REGION_BY_ID[exp.regionId].name}重创域外客「${exp.name}」${exp.status === 'dead' ? '并将其当场斩杀！' : '！'}`;
-      world.godActionsLog.push({ hour: world.clockHour, kind, targetId: exp.id, text: msg });
-      return { ok: true, wonByCreator: true, fightResult: res, explorer: exp, text: msg };
-    }
-
-    exp.hpPct = Number(clamp(res.A.hpPct, 0.15, 1.0).toFixed(3));
-    exp.power = Number((exp.power * 1.04).toFixed(3));
-    exp.log.push(`【击退天道化身】竟在${REGION_BY_ID[exp.regionId].name}硬生生击退造物主截杀化身，气势大涨！`);
-    const msg = `【化身截杀失利】域外客「${exp.name}」悍然击退截杀化身，继续逼近界心！`;
-    world.godActionsLog.push({ hour: world.clockHour, kind, targetId: exp.id, text: msg });
-    return { ok: true, wonByCreator: false, fightResult: res, explorer: exp, text: msg };
+    return finalizeIntercept(res, false);
   }
 
   return { ok: false, reason: `未知的天道权柄操作：${kind}` };

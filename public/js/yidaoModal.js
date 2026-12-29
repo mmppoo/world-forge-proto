@@ -190,7 +190,7 @@ function renderModal() {
     { id: 'counter_guard', label: '硬挡减伤', sub: '克重击 · 立盾+真气' },
     { id: 'counter_break', label: '破盾强拆', sub: '克起盾 · 碎盾+真气' },
     { id: 'counter_step', label: '身法闪避', sub: '克控制 · 免控+真气' },
-    { id: 'counter_interrupt', label: '抢招打断', sub: '克回血/蓄力 · 破绽' },
+    { id: 'counter_interrupt', label: '抢招打断', sub: '克回血蓄力 · 逼破绽' },
   ];
 
   const recentEntries = (lastLog.length > 0 ? lastLog : allLog.slice(-4)).map((entry) => `

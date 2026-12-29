@@ -372,7 +372,7 @@ export const SECT_DAOS = Object.freeze({
   },
   blood: {
     dao: 'blood',
-    label: '魔道',
+    label: '血道',
     lawId: 'blood',
     styleId: 'blood_frenzy',
     names: ['幽冥血煞宗', '赤沙魔殿', '炼魂魔宫', '黑渊血门'],

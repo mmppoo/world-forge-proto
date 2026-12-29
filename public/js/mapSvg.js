@@ -107,7 +107,7 @@ export function renderCreatorMapSvg(worldView, selectedRegionId) {
 
   return `
     <div class="ink-map-frame">
-      <svg viewBox="0 0 360 226" class="ink-map-svg" aria-label="水墨山河六域势图">
+      <svg viewBox="0 0 360 226" width="100%" preserveAspectRatio="xMidYMid meet" class="ink-map-svg" aria-label="水墨山河六域势图">
         ${renderMountainDecor()}
         <g class="map-edges">${edgeSvg}</g>
         <g class="map-nodes">${nodeSvg}</g>
@@ -173,7 +173,7 @@ export function renderExplorerMapSvg(invaderView) {
 
   return `
     <div class="ink-map-frame">
-      <svg viewBox="0 0 360 226" class="ink-map-svg" aria-label="异界山河探索舆图">
+      <svg viewBox="0 0 360 226" width="100%" preserveAspectRatio="xMidYMid meet" class="ink-map-svg" aria-label="异界山河探索舆图">
         ${renderMountainDecor()}
         <g class="map-edges">${edgeSvg}</g>
         <g class="map-nodes">${nodeSvg}</g>

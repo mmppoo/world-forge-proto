@@ -204,10 +204,16 @@ async function main() {
         textLen: document.body.innerText.trim().length,
       };
     })()`);
-    heightReport[stageLabel] = { ui: info.ui, scrollH: info.scrollH, appScrollH: info.appScrollH };
+    heightReport[stageLabel] = {
+      ui: info.ui,
+      scrollW: info.scrollW,
+      clientW: info.clientW,
+      scrollH: info.scrollH,
+      appScrollH: info.appScrollH,
+    };
     if (info.selectCount !== 0) throw new Error(`[${stageLabel}] 检测到 ${info.selectCount} 个禁止使用的 <select>`);
-    if (info.scrollW > info.clientW || info.bodyScrollW > info.clientW) {
-      throw new Error(`[${stageLabel}] 横向溢出: scrollW=${info.scrollW}, bodyScrollW=${info.bodyScrollW}, clientW=${info.clientW}`);
+    if (info.scrollW !== info.clientW || info.bodyScrollW > info.clientW) {
+      throw new Error(`[${stageLabel}] 横向尺寸异常: scrollW=${info.scrollW}, bodyScrollW=${info.bodyScrollW}, clientW=${info.clientW}`);
     }
     if (maxScrollHeight !== null && info.scrollH > maxScrollHeight) {
       throw new Error(`[${stageLabel}] 页面高度超标：${info.scrollH}px > ${maxScrollHeight}px`);
@@ -244,8 +250,12 @@ async function main() {
     await assertPageClean('01_creator_genesis_xuanmo_390', 1480);
     shots.push(await client.screenshot('01_creator_genesis_xuanmo_390.png'));
 
-    // 2. 开天辟地 → 封门演化 +1h → 一键演至洞开 → 投放 5 域外客 → 推进 1h（同步演外敌）
+    // 2. 滚到底点「开天辟地」必须自动回顶(scrollY===0) → 封门演化 +1h → 一键演至洞开 → 投放 5 域外客 → 推进 1h
+    await client.eval(`window.scrollTo(0, 500)`);
+    await sleep(100);
     await clickSel('#btn-open-world', '开天辟地·启动演化');
+    const scrollAfterOpen = await client.eval(`window.scrollY`);
+    if (scrollAfterOpen !== 0) throw new Error(`开天辟地未自动回顶：scrollY=${scrollAfterOpen}`);
     await clickSel('#btn-clock-1h', '封门演化 +1h');
     await clickSel('#btn-clock-open', '一键演至洞开');
     await clickSel('#btn-spawn-bots', '投放 5 名域外客');
@@ -287,18 +297,36 @@ async function main() {
     await assertPageClean('04_explorer_cultivate_xuanzhi_390', 980);
     shots.push(await client.screenshot('04_explorer_cultivate_xuanzhi_390.png'));
 
-    // 5. 切至【宗门活人】→ 挑战本土活修士拉起双轨道逐回合 4 招弈道盘弹窗！
+    // 5. 校验四签布局（历练/宗门活人/山河迁徙/残碑黑市）+ 拜入该宗留在当前页签 + 无「魔道 · 魔道」重复 + 挑战活修士拉起双轨道弈道盘
+    const expTabCount = await client.eval(`document.querySelectorAll('[data-exp-tab]').length`);
+    if (expTabCount !== 4) throw new Error(`降临者页签数量应为 4 颗，实测：${expTabCount}`);
+    await clickSel('[data-exp-tab="market"]', '切至残碑黑市');
+    const marketVisible = await client.eval(`Boolean(document.querySelector('.market-box'))`);
+    if (!marketVisible) throw new Error('独立【残碑黑市】页签未首屏展示黑市面板');
+    await assertPageClean('04b_explorer_market_390', 980);
+    await clickSel('[data-exp-tab="map"]', '切至山河迁徙');
+    await assertPageClean('04c_explorer_map_390', 980);
     await clickSel('[data-exp-tab="locals"]', '切至宗门活人');
+    const hasDupDemon = await client.eval(`document.body.innerText.includes('魔道 · 魔道')`);
+    if (hasDupDemon) throw new Error('检测到宗门属性词条重复「魔道 · 魔道」');
+    const hasJoinBtn = await client.eval(`Boolean(document.querySelector('[data-join-sect]:not(:disabled)'))`);
+    if (hasJoinBtn) {
+      await clickSel('[data-join-sect]:not(:disabled)', '拜入该宗');
+      const stayedOnLocals = await client.eval(`document.querySelector('[data-exp-tab="locals"]')?.classList.contains('is-active')`);
+      if (!stayedOnLocals) throw new Error('点击「拜入该宗」后未留在【宗门活人】页签！');
+    }
     await clickSel('[data-fight-npc]', '斩杀夺宝(弈道盘)');
     await clearToasts();
     const ydCheck = await client.eval(`(() => ({
       roundTxt: document.querySelector('.yd-round-pill')?.textContent || '',
       tracks: document.querySelectorAll('.yd-track-block').length,
       choices: document.querySelectorAll('[data-yidao-choice]').length,
+      minBtnH: Math.min(...Array.from(document.querySelectorAll('.yd-choice-btn')).map((b) => b.getBoundingClientRect().height)),
     }))()`);
     if (!ydCheck.roundTxt.includes('第 1 /')) throw new Error(`弈道盘跳过了第 1 回合！${ydCheck.roundTxt}`);
     if (ydCheck.tracks !== 2) throw new Error(`弈道盘双轨道数量异常：${ydCheck.tracks}`);
     if (ydCheck.choices !== 5) throw new Error(`弈道盘拆招按钮数量异常：${ydCheck.choices}`);
+    if (ydCheck.minBtnH < 42) throw new Error(`弈道盘拆招按钮高度不足，存在裁切风险：${ydCheck.minBtnH}px`);
     await assertPageClean('05_yidao_dual_track_390');
     shots.push(await client.screenshot('05_yidao_dual_track_390.png'));
 

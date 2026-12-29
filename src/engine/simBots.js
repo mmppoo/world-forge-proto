@@ -76,14 +76,14 @@ export const SIM_CREATOR_STRATEGIES = {
       };
     },
     sealingGodAction(world, creator) {
-      if (world.phase !== 'sealing' || world.authorityPoints < 1.8) return;
+      if (world.phase !== 'sealing' || world.authorityPoints + 1e-6 < 1.8) return;
       const topElder = world.npcs.filter((n) => n.alive && n.isPeakElder)[0];
       if (topElder && topElder.blessedCount < 1) {
         creatorGodAction(world, creator, { kind: 'bless_npc', npcId: topElder.id });
       }
     },
     decideOpenIntervention(world) {
-      if (world.authorityPoints < 0.5) return null;
+      if (world.authorityPoints + 1e-6 < 0.5) return null;
       const activeRaiders = world.explorers
         .filter((e) => e.status === 'active' && !e.isRanger)
         .sort((a, b) => b.power - a.power);
@@ -92,17 +92,17 @@ export const SIM_CREATOR_STRATEGIES = {
       // 1. 若有强劫主已踏入核心疆域或击杀老祖，优先化身亲临截杀或降真雷劫
       const onCore = activeRaiders.find((e) => e.regionId === world.coreRegionId);
       if (onCore) {
-        if (world.authorityPoints >= 1.4 && onCore.avatarInterceptedCount < 1) {
+        if (world.authorityPoints + 1e-6 >= 1.4 && onCore.avatarInterceptedCount < 1) {
           return { kind: 'avatar_intercept', targetId: onCore.id };
         }
         if (!onCore.pendingTribulation && onCore.tribCount < 2 && (onCore.steps - onCore.lastTribStep >= 3 || onCore.tribCount === 0)) {
-          if (world.authorityPoints >= 1.0) return { kind: 'trib_real', targetId: onCore.id };
-          if (world.fakeTribUsed < 2 && world.authorityPoints >= 0.5) return { kind: 'trib_fake', targetId: onCore.id };
+          if (world.authorityPoints + 1e-6 >= 1.0) return { kind: 'trib_real', targetId: onCore.id };
+          if (world.fakeTribUsed < 2 && world.authorityPoints + 1e-6 >= 0.5) return { kind: 'trib_fake', targetId: onCore.id };
         }
       }
 
       // 2. 给坐镇核心的巅峰老祖赐法强化
-      if (world.authorityPoints >= 1.0) {
+      if (world.authorityPoints + 1e-6 >= 1.0) {
         const coreElder = world.npcs.find((n) => n.alive && n.isPeakElder && n.guardsCore && !n.openBlessed);
         if (coreElder) return { kind: 'bless_elder', npcId: coreElder.id };
       }
@@ -112,8 +112,8 @@ export const SIM_CREATOR_STRATEGIES = {
         (e) => !e.pendingTribulation && e.tribCount < 2 && (e.steps - e.lastTribStep >= 3 || e.tribCount === 0) && e.steps >= 4
       );
       if (danger) {
-        if (world.authorityPoints >= 1.0 && danger.lifeStage >= 3) return { kind: 'trib_real', targetId: danger.id };
-        if (world.fakeTribUsed < 2 && world.authorityPoints >= 0.5 && danger.steps >= 5) {
+        if (world.authorityPoints + 1e-6 >= 1.0 && danger.lifeStage >= 3) return { kind: 'trib_real', targetId: danger.id };
+        if (world.fakeTribUsed < 2 && world.authorityPoints + 1e-6 >= 0.5 && danger.steps >= 5) {
           return { kind: 'trib_fake', targetId: danger.id };
         }
       }
@@ -139,24 +139,24 @@ export const SIM_CREATOR_STRATEGIES = {
       };
     },
     sealingGodAction(world, creator) {
-      if (world.phase !== 'sealing' || world.authorityPoints < 1.6) return;
+      if (world.phase !== 'sealing' || world.authorityPoints + 1e-6 < 1.6) return;
       const coreElder = world.npcs.find((n) => n.alive && n.guardsCore);
       if (coreElder && coreElder.blessedCount < 1) {
         creatorGodAction(world, creator, { kind: 'bless_npc', npcId: coreElder.id });
       }
     },
     decideOpenIntervention(world) {
-      if (world.authorityPoints < 0.5) return null;
+      if (world.authorityPoints + 1e-6 < 0.5) return null;
       const activeRaiders = world.explorers
         .filter((e) => e.status === 'active' && !e.isRanger)
         .sort((a, b) => b.power - a.power);
       if (activeRaiders.length === 0) return null;
 
       const onCore = activeRaiders.find((e) => e.regionId === world.coreRegionId);
-      if (onCore && world.authorityPoints >= 1.0 && !onCore.pendingTribulation && onCore.tribCount < 2 && (onCore.steps - onCore.lastTribStep >= 3 || onCore.tribCount === 0)) {
+      if (onCore && world.authorityPoints + 1e-6 >= 1.0 && !onCore.pendingTribulation && onCore.tribCount < 2 && (onCore.steps - onCore.lastTribStep >= 3 || onCore.tribCount === 0)) {
         return { kind: 'trib_real', targetId: onCore.id };
       }
-      if (world.authorityPoints >= 1.0) {
+      if (world.authorityPoints + 1e-6 >= 1.0) {
         const coreElder = world.npcs.find((n) => n.alive && n.isPeakElder && !n.openBlessed);
         if (coreElder) return { kind: 'bless_elder', npcId: coreElder.id };
       }

@@ -27,7 +27,6 @@ import {
 import {
   getCreatorWorldView,
   creatorGodAction,
-  killExplorerInWorld,
 } from '../../src/engine/worldSimCore.js';
 import {
   getState,
@@ -247,6 +246,15 @@ function renderGenesisScroll(stage) {
 // 二、活世界演化主屏（世界模拟器本体）
 // =========================================================================
 
+function formatAuthVal(v) {
+  const n = Number(Number(v || 0).toFixed(2));
+  if (Math.abs(n * 10 - Math.round(n * 10)) < 1e-6) return n.toFixed(1);
+  return n.toFixed(2);
+}
+
+const AUTH_EPS = 1e-6;
+const canPayAuth = (pts, cost) => (Number(pts) || 0) + AUTH_EPS >= cost;
+
 function phaseLabel(phase, ready) {
   if (ready) return { text: '时满可炼', cls: 'is-gold' };
   if (phase === 'sealing') return { text: '封门发育', cls: 'is-seal' };
@@ -278,11 +286,33 @@ function renderLiveWorld(stage) {
     st.creatorSelectedInvaderId = targetInv.id;
   }
 
-  // 本域首选可赐福活修士
-  const regTopNpc = [...(selReg.livingNpcs || [])].sort((a, b) => b.realmIdx - a.realmIdx || b.power - a.power)[0]
-    || view.peakElders[0]
-    || view.livingNpcs[0]
-    || null;
+  // 本域首选可赐福活修士（绝不拿他域修士伪装成本域点化！）
+  const localTopNpc = [...(selReg.livingNpcs || [])].sort((a, b) => b.realmIdx - a.realmIdx || b.power - a.power)[0] || null;
+  const fallbackNpc = view.peakElders[0] || view.livingNpcs[0] || null;
+  const blessNpcTarget = localTopNpc || fallbackNpc;
+  const blessIsCrossRegion = Boolean(!localTopNpc && blessNpcTarget);
+  const blessCrossRegShort = blessIsCrossRegion ? (REGION_BY_ID[blessNpcTarget.regionId]?.shortName || '他域') : '';
+  const blessBtnLabel = localTopNpc
+    ? `点化${localTopNpc.name} (-0.8)`
+    : blessNpcTarget
+      ? `跨域点化(${blessCrossRegShort}·${blessNpcTarget.name}) (-0.8)`
+      : '本域暂无活人';
+
+  // 开放期赐法老祖目标：优先本域未赐法老祖，其次全界未赐法老祖并显式标出所在域
+  const openLocalElder = [...(selReg.livingNpcs || [])]
+    .filter((n) => !n.openBlessed)
+    .sort((a, b) => (b.isPeakElder ? 1 : 0) - (a.isPeakElder ? 1 : 0) || b.realmIdx - a.realmIdx)[0] || null;
+  const openGlobalElder = view.peakElders.find((n) => !n.openBlessed)
+    || view.livingNpcs.find((n) => !n.openBlessed)
+    || localTopNpc
+    || fallbackNpc;
+  const openElderTarget = openLocalElder || openGlobalElder;
+  const openElderCross = Boolean(openElderTarget && openElderTarget.regionId !== selReg.id);
+  const openElderBtnLabel = !openElderTarget
+    ? '赐法老祖(1.0)'
+    : openElderCross
+      ? `赐法(${REGION_BY_ID[openElderTarget.regionId]?.shortName || '他域'}·${openElderTarget.name})(1.0)`
+      : `赐法${openElderTarget.name}(1.0)`;
 
   // 选中疆域明细 + 天道上帝之手条
   const regionInspectorHtml = `
@@ -294,16 +324,17 @@ function renderLiveWorld(stage) {
         </div>
         ${selReg.anomalies.length > 0 ? `<span class="anom-pill">${escHtml(selReg.anomalies[0])}</span>` : ''}
       </div>
+      ${selReg.livingNpcs.length === 0 && isSealing ? '<div class="ri-empty-tip">本域暂无在世活人，可先「降灵潮」引宗门入驻，或直接跨域点化他域天才。</div>' : ''}
 
       ${isSealing ? `
         <div class="god-bar cols-3">
-          <button type="button" class="mini" data-god="bless_npc" data-npc="${escHtml(regTopNpc?.id || '')}" ${view.authorityPoints < 0.8 || !regTopNpc ? 'disabled' : ''}>
-            点化${escHtml(regTopNpc ? regTopNpc.name : '修士')} (-0.8)
+          <button type="button" class="mini" data-god="bless_npc" data-npc="${escHtml(blessNpcTarget?.id || '')}" ${!canPayAuth(view.authorityPoints, 0.8) || !blessNpcTarget ? 'disabled' : ''}>
+            ${escHtml(blessBtnLabel)}
           </button>
-          <button type="button" class="mini" data-god="aura_surge" data-reg="${escHtml(selReg.id)}" ${view.authorityPoints < 0.8 ? 'disabled' : ''}>
+          <button type="button" class="mini" data-god="aura_surge" data-reg="${escHtml(selReg.id)}" ${!canPayAuth(view.authorityPoints, 0.8) ? 'disabled' : ''}>
             降灵潮 (-0.8)
           </button>
-          <button type="button" class="mini" data-god="trigger_calamity" data-reg="${escHtml(selReg.id)}" ${view.authorityPoints < 1.0 ? 'disabled' : ''}>
+          <button type="button" class="mini" data-god="trigger_calamity" data-reg="${escHtml(selReg.id)}" ${!canPayAuth(view.authorityPoints, 1.0) ? 'disabled' : ''}>
             引大劫 (-1.0)
           </button>
         </div>
@@ -312,16 +343,16 @@ function renderLiveWorld(stage) {
           <span>锁定目标：<b>${targetInv ? `${escHtml(targetInv.name)}（${escHtml(REGION_BY_ID[targetInv.regionId]?.shortName || '')}·血${Math.round(targetInv.hpPct * 100)}%）` : '暂无域外客（点下方投放）'}</b></span>
         </div>
         <div class="god-bar cols-4">
-          <button type="button" class="mini" data-god="trib_real" data-target="${escHtml(targetInv?.id || '')}" ${!targetInv || view.authorityPoints < 1.0 ? 'disabled' : ''}>
+          <button type="button" class="mini" data-god="trib_real" data-target="${escHtml(targetInv?.id || '')}" ${!targetInv || !canPayAuth(view.authorityPoints, 1.0) ? 'disabled' : ''}>
             降真劫(1.0)
           </button>
-          <button type="button" class="mini" data-god="trib_fake" data-target="${escHtml(targetInv?.id || '')}" ${!targetInv || view.authorityPoints < 0.5 || world.fakeTribUsed >= 2 ? 'disabled' : ''}>
+          <button type="button" class="mini" data-god="trib_fake" data-target="${escHtml(targetInv?.id || '')}" ${!targetInv || !canPayAuth(view.authorityPoints, 0.5) || world.fakeTribUsed >= 2 ? 'disabled' : ''}>
             放假劫(0.5)
           </button>
-          <button type="button" class="mini" data-god="bless_elder" data-npc="${escHtml(regTopNpc?.id || '')}" ${!regTopNpc || regTopNpc.openBlessed || view.authorityPoints < 1.0 ? 'disabled' : ''}>
-            赐法老祖(1.0)
+          <button type="button" class="mini" data-god="bless_elder" data-npc="${escHtml(openElderTarget?.id || '')}" ${!openElderTarget || openElderTarget.openBlessed || !canPayAuth(view.authorityPoints, 1.0) ? 'disabled' : ''}>
+            ${escHtml(openElderBtnLabel)}
           </button>
-          <button type="button" class="mini is-primary" data-god="avatar_intercept" data-target="${escHtml(targetInv?.id || '')}" ${!targetInv || targetInv.avatarInterceptedCount >= 1 || view.authorityPoints < 1.4 ? 'disabled' : ''}>
+          <button type="button" class="mini is-primary" data-god="avatar_intercept" data-target="${escHtml(targetInv?.id || '')}" ${!targetInv || targetInv.avatarInterceptedCount >= 1 || !canPayAuth(view.authorityPoints, 1.4) ? 'disabled' : ''}>
             化身截杀(1.4)
           </button>
         </div>
@@ -438,7 +469,7 @@ function renderLiveWorld(stage) {
           <div class="sim-hud-meta">
             <span>时钟 <b>${view.clockHour.toFixed(1)}/${view.totalHours}h</b></span>
             <span>活人 <b>${view.livingNpcs.length}</b> · 宗门 <b>${aliveSects.length}</b></span>
-            <span>权柄 <b>${view.authorityPoints.toFixed(1)}/${view.maxAuthorityPoints}</b></span>
+            <span>权柄 <b>${formatAuthVal(view.authorityPoints)}/${view.maxAuthorityPoints}</b></span>
           </div>
         </section>
 
@@ -446,7 +477,7 @@ function renderLiveWorld(stage) {
         <section class="px-panel map-panel">
           ${renderCreatorMapSvg(view, selReg.id)}
           <div class="map-legend">
-            <span>暗律：${view.darkLaws.length > 0 ? view.darkLaws.map((d) => escHtml(d.name)).join(' / ') : '无'}</span>
+            <span>暗律：${view.darkLaws.length > 0 ? view.darkLaws.map((d) => escHtml(d.name)).join(' · ') : '无'}</span>
             <span>界心盾 ${Math.round(view.coreDefense.startShieldPct * 100)}%</span>
           </div>
         </section>
@@ -518,22 +549,18 @@ function renderLiveWorld(stage) {
         openYidaoBattleModal({
           session: res.interactiveSession,
           title: '天道化身亲临截杀',
-          subtitle: `造物主化身 截杀 域外客「${exp.name}」`,
+          subtitle: `巡天化身（2 次拆招机缘）截杀 域外客「${exp.name}」`,
           onComplete: (fightRes) => {
-            if (fightRes.winner === 'A') {
-              exp.hpPct = Number(Math.max(0, exp.hpPct - 0.58).toFixed(3));
-              if (exp.hpPct <= 0.08) {
-                killExplorerInWorld(world, st.creator, exp, '遭造物主天道化身亲临截杀身陨');
-                showToast(`天道化身当场斩杀「${exp.name}」！`, 'gold');
-              } else {
-                exp.log.push(`【天道化身截杀】拼死遁逃重伤仅剩 ${Math.round(exp.hpPct * 100)}% 血！`);
-                showToast(`天道化身重创「${exp.name}」（余血 ${Math.round(exp.hpPct * 100)}%）！`, 'ok');
-              }
+            const fin = res.finalize(fightRes);
+            if (fin.wonByCreator) {
+              showToast(
+                exp.status === 'dead'
+                  ? `天道化身当场斩杀「${exp.name}」，押金已反哺界心！`
+                  : `天道化身重创「${exp.name}」（余血 ${Math.round(exp.hpPct * 100)}%）！`,
+                exp.status === 'dead' ? 'gold' : 'ok'
+              );
             } else {
-              exp.hpPct = Number(Math.max(0.15, fightRes.B.hpPct).toFixed(3));
-              exp.power = Number((exp.power * 1.04).toFixed(3));
-              exp.log.push('【击退天道化身】竟硬生生击退造物主截杀化身，气势大涨！');
-              showToast(`「${exp.name}」悍然击退了截杀化身！`, 'warn');
+              showToast(`「${exp.name}」悍然击退了截杀化身（余血 ${Math.round(exp.hpPct * 100)}%）！`, 'warn');
             }
             notify();
           },

@@ -119,6 +119,24 @@ function renderAssetsDrawer(st) {
         <div class="res-group-title">大宗库存建材（养界生态 · 填催熟池）</div>
         <div class="res-grid">${renderResList(COMMON_RESOURCE_KEYS, false)}</div>
 
+        ${(c.explorerLedger || []).length > 0 ? `
+          <div class="res-group-title">域外分神收支入账记录</div>
+          <div class="mon-list">
+            ${c.explorerLedger.slice(0, 6).map((item) => `
+              <div class="mon-row ${item.netProfitYi >= 0 ? 'is-extracted' : 'is-plundered'}">
+                <div class="mon-top">
+                  <b>${escHtml(item.worldName)} · ${escHtml(item.mode)}</b>
+                  <span>${item.plundered ? '破核全掠 9 项' : item.status === 'dead' ? '分神陨落' : '抽身离界'}</span>
+                </div>
+                <div class="mon-meta">
+                  <span>实带奇珍 ${Number(item.keepLootYi || 0).toFixed(2)}亿 · 黑市 +${Number(item.intelEarnedYi || 0).toFixed(2)}亿</span>
+                  <span>净盈亏 ${item.netProfitYi >= 0 ? '+' : ''}${Number(item.netProfitYi || 0).toFixed(2)} 亿</span>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        ` : ''}
+
         <div class="res-group-title">《永寂界碑》历代世界铭刻</div>
         <div class="mon-list">${monHtml}</div>
       </div>

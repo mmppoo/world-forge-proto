@@ -173,6 +173,9 @@ export function enterWorldAsInvader(world, config = {}) {
     greedStacks: 0,
     lootValueYi: 0,
     lootItems: [],
+    keepLootYi: 0,
+    retreatTollYi: 0,
+    plunderYi: 0,
     ticketPaidYi,
     intelSpentYi: 0,
     intelEarnedYi: 0,
@@ -257,6 +260,8 @@ export function getInvaderView(world, invaderId) {
     sellerId: m.sellerId,
     sellerName: m.sellerName,
     priceYi: m.priceYi,
+    buyerCount: m.buyers.length,
+    soldToNames: m.soldToNames || [],
     boughtByMe: m.buyers.includes(exp.id),
     alreadyKnown:
       (m.kind === 'dark_law' && exp.knownDarkLaws.includes(m.lawId)) ||
@@ -404,7 +409,7 @@ export function cultivate(world, creator, invaderId) {
   exp.log.push(`在${reg.name}闭关吐纳，修为 +${xpGain}（现年 ${Math.round(exp.age + 4 + extraAge)}/${exp.maxAge} 岁）。`);
   advanceLifeStep(world, creator, exp, extraAge);
 
-  return { ok: true, xpGain, brokeCount, lawTriggered, explorer: exp };
+  return { ok: true, xpGain, brokeCount, newRealmName: exp.realmName, lawTriggered, explorer: exp };
 }
 
 /** 行动 2：游历打探（听世界模拟器真实历史传闻、读古碑与前人血书、采本界特产） */
@@ -515,10 +520,10 @@ export function roamAndInvestigate(world, creator, invaderId, opts = {}) {
 
   // 游历小幅涨悟性修为
   exp.xp += 22;
-  checkInvaderBreakthrough(world, exp);
+  const brokeCount = checkInvaderBreakthrough(world, exp);
   advanceLifeStep(world, creator, exp, 0);
 
-  return { ok: true, findings, lootedYi, explorer: exp };
+  return { ok: true, findings, lootedYi, brokeCount, newRealmName: exp.realmName, explorer: exp };
 }
 
 /** 行动 3：服丹调息 */
@@ -611,7 +616,7 @@ export function interactSectOrNpc(world, creator, invaderId, opts = {}) {
     if (!sect) return { ok: false, reason: '本域未见该存活宗门' };
     exp.joinedSectId = sect.id;
     exp.xp += sect.isBloodAltarSect ? 75 : 50;
-    checkInvaderBreakthrough(world, exp);
+    const brokeCount = checkInvaderBreakthrough(world, exp);
 
     if (sect.isBloodAltarSect && world.darkLaws.includes('xue_ji') && exp.knownDarkLaws.includes('xue_ji')) {
       breakDarkLaw(world, invaderId, 'xue_ji');
@@ -620,7 +625,7 @@ export function interactSectOrNpc(world, creator, invaderId, opts = {}) {
       exp.log.push(`拜入「${sect.name}」（${sect.daoLabel}），得宗门灵脉与藏经阁襄助！`);
     }
     advanceLifeStep(world, creator, exp, 0);
-    return { ok: true, sect, explorer: exp };
+    return { ok: true, sect, brokeCount, newRealmName: exp.realmName, explorer: exp };
   }
 
   // ② 请教活人物套话（读取真实生平履历 + 套出本界暗法则或核心方位）
@@ -843,6 +848,9 @@ export function assaultWorldCore(world, creator, invaderId, opts = {}) {
       const plunderYi = world.prizePoolValueYi;
       const keepLootYi = Number((exp.lootValueYi * (1 - BALANCE.economy.retreatTollRatio)).toFixed(2));
       const tollYi = Number((exp.lootValueYi - keepLootYi).toFixed(2));
+      exp.plunderYi = plunderYi;
+      exp.keepLootYi = keepLootYi;
+      exp.retreatTollYi = tollYi;
       world.economyLedger.retreatTollBurnedYi = Number((world.economyLedger.retreatTollBurnedYi + tollYi).toFixed(2));
       world.economyLedger.explorersTotalGotYi = Number((world.economyLedger.explorersTotalGotYi + plunderYi + keepLootYi).toFixed(2));
 
@@ -856,6 +864,8 @@ export function assaultWorldCore(world, creator, invaderId, opts = {}) {
           other.status = 'evacuated';
           const oTake = Number((other.lootValueYi * (1 - BALANCE.economy.retreatTollRatio)).toFixed(2));
           const oToll = Number((other.lootValueYi - oTake).toFixed(2));
+          other.keepLootYi = oTake;
+          other.retreatTollYi = oToll;
           world.economyLedger.retreatTollBurnedYi = Number((world.economyLedger.retreatTollBurnedYi + oToll).toFixed(2));
           world.economyLedger.explorersTotalGotYi = Number((world.economyLedger.explorersTotalGotYi + oTake).toFixed(2));
           other.finalGotYi = Number((oTake + other.intelEarnedYi).toFixed(2));
@@ -930,12 +940,18 @@ export function retreatFromWorld(world, creator, invaderId) {
   exp.status = 'retreated';
   const keepLootYi = Number((exp.lootValueYi * (1 - BALANCE.economy.retreatTollRatio)).toFixed(2));
   const tollYi = Number((exp.lootValueYi - keepLootYi).toFixed(2));
+  exp.keepLootYi = keepLootYi;
+  exp.retreatTollYi = tollYi;
   world.economyLedger.retreatTollBurnedYi = Number((world.economyLedger.retreatTollBurnedYi + tollYi).toFixed(2));
   world.economyLedger.explorersTotalGotYi = Number((world.economyLedger.explorersTotalGotYi + keepLootYi).toFixed(2));
   exp.finalGotYi = Number((keepLootYi + exp.intelEarnedYi).toFixed(2));
   exp.netProfitYi = Number((exp.finalGotYi - exp.ticketPaidYi - exp.intelSpentYi).toFixed(2));
-  exp.log.push(`【抽身离界】携宝安全脱身（净收益 ${exp.netProfitYi >= 0 ? '+' : ''}${exp.netProfitYi} 亿）。`);
-  return { ok: true, keepLootYi, netProfitYi: exp.netProfitYi, explorer: exp };
+  exp.log.push(
+    `【抽身离界】界内摸宝 ${exp.lootValueYi.toFixed(2)} 亿，过界折损 -${tollYi.toFixed(2)} 亿（实带 ${keepLootYi.toFixed(2)} 亿）` +
+    (exp.intelEarnedYi > 0 ? `，黑市卖情报 +${exp.intelEarnedYi.toFixed(2)} 亿` : '') +
+    `，扣押金 ${exp.ticketPaidYi.toFixed(2)} 亿后净盈亏 ${exp.netProfitYi >= 0 ? '+' : ''}${exp.netProfitYi.toFixed(2)} 亿。`
+  );
+  return { ok: true, keepLootYi, tollYi, netProfitYi: exp.netProfitYi, explorer: exp };
 }
 
 // =========================================================================
@@ -963,7 +979,10 @@ export function postWorldIntel(world, invaderId, intelKey) {
       sellerId: exp.id,
       sellerName: exp.name,
       priceYi,
+      listedAtStep: exp.steps,
+      shortName: '界心真确方位',
       buyers: [],
+      soldToNames: [],
     };
   } else if (String(intelKey).startsWith('law:')) {
     const lawId = String(intelKey).slice(4);
@@ -976,10 +995,13 @@ export function postWorldIntel(world, invaderId, intelKey) {
       kind: 'dark_law',
       lawId,
       label: `暗法则秘辛 · 【${law.name}】与反制之法`,
+      shortName: law.name,
       sellerId: exp.id,
       sellerName: exp.name,
       priceYi,
+      listedAtStep: exp.steps,
       buyers: [],
+      soldToNames: [],
     };
   } else {
     return { ok: false, reason: '无效的情报编号（需为 core_region 或 law:<id>）' };
@@ -1008,6 +1030,8 @@ export function buyWorldIntel(world, invaderId, listingId = null) {
   if (listing.buyers.includes(buyer.id)) return { ok: false, reason: '已购买过该条情报' };
 
   listing.buyers.push(buyer.id);
+  if (!Array.isArray(listing.soldToNames)) listing.soldToNames = [];
+  listing.soldToNames.push(buyer.name);
   const priceYi = listing.priceYi;
   const taxYi = Number((priceYi * BALANCE.economy.intelTaxRatio).toFixed(3));
   const sellerGainYi = Number((priceYi - taxYi).toFixed(3));
@@ -1035,6 +1059,77 @@ export function buyWorldIntel(world, invaderId, listingId = null) {
   }
 
   return { ok: true, listing, buyer };
+}
+
+const AI_INTEL_BUYER_NAMES = ['青玄劫主', '太微散人', '玄冥道客', '紫微剑主', '无涯魔君', '长庚真君'];
+
+/**
+ * 促成真实 AI 域外劫主在黑市买单（优先由同界活跃劫主购买，若当前无活跃外敌则由过境诸天劫主拍下），
+ * 返回本次成交列表供前端弹出真实喜报与同步家底！
+ */
+export function settleAiIntelDemand(world, sellerId, opts = {}) {
+  const seller = world.explorers.find((e) => e.id === sellerId);
+  if (!seller) return [];
+  const forceAll = Boolean(opts.onRetreat);
+  const sales = [];
+
+  for (const listing of world.intelMarket) {
+    if (listing.sellerId !== sellerId) continue;
+    if ((listing.buyers || []).length > 0) continue;
+    // 刚挂单同一步时若非离界前，给 1 步自然酝酿期；推进 1 步后或离界结算前自动撮合成交
+    if (!forceAll && seller.steps <= (listing.listedAtStep ?? -1)) continue;
+
+    // ① 优先寻找同界内真正需要该情报的活跃 AI 劫主
+    const realBuyer = world.explorers.find((e) => {
+      if (e.id === sellerId || e.status !== 'active' || e.archetype === 'manual_player') return false;
+      if (listing.buyers.includes(e.id)) return false;
+      if (listing.kind === 'core_region') return !e.confirmedCoreRegionId;
+      if (listing.kind === 'dark_law') return !e.knownDarkLaws.includes(listing.lawId);
+      return false;
+    });
+
+    if (realBuyer) {
+      const bought = buyWorldIntel(world, realBuyer.id, listing.id);
+      if (bought.ok) {
+        const gainYi = Number((listing.priceYi * (1 - BALANCE.economy.intelTaxRatio)).toFixed(2));
+        const shortName = listing.shortName || (listing.kind === 'core_region' ? '界心方位' : WORLD_DARK_LAW_BY_ID[listing.lawId]?.name || listing.label);
+        const msg = `黑市成交！域外劫主「${realBuyer.name}」买走你的「${shortName}」情报，实收 +${gainYi.toFixed(2)} 亿！`;
+        seller.log.push(`【${msg}】`);
+        sales.push({ listingId: listing.id, buyerName: realBuyer.name, shortName, gainYi, text: msg });
+      }
+      continue;
+    }
+
+    // ② 无同界活跃 AI 劫主（如预置域外活界）时，由诸天过境劫主按黑市 90%/10% 税制真实拍下
+    const buyerIdx = hashStr(`${world.seed}|${listing.id}|${seller.steps}`) % AI_INTEL_BUYER_NAMES.length;
+    const buyerName = AI_INTEL_BUYER_NAMES[buyerIdx];
+    const buyerId = `market_raider_${listing.id}`;
+    listing.buyers.push(buyerId);
+    if (!Array.isArray(listing.soldToNames)) listing.soldToNames = [];
+    listing.soldToNames.push(buyerName);
+
+    const priceYi = listing.priceYi;
+    const taxYi = Number((priceYi * BALANCE.economy.intelTaxRatio).toFixed(3));
+    const gainYi = Number((priceYi - taxYi).toFixed(2));
+
+    world.economyLedger.explorersTotalPaidYi = Number((world.economyLedger.explorersTotalPaidYi + priceYi).toFixed(2));
+    world.economyLedger.intelTradedYi = Number((world.economyLedger.intelTradedYi + priceYi).toFixed(2));
+    world.economyLedger.intelTaxBurnedYi = Number((world.economyLedger.intelTaxBurnedYi + taxYi).toFixed(3));
+    world.economyLedger.explorersTotalGotYi = Number((world.economyLedger.explorersTotalGotYi + gainYi).toFixed(3));
+
+    seller.intelEarnedYi = Number((seller.intelEarnedYi + gainYi).toFixed(2));
+    if (seller.status !== 'active') {
+      seller.finalGotYi = Number((seller.finalGotYi + gainYi).toFixed(2));
+      seller.netProfitYi = Number((seller.finalGotYi - seller.ticketPaidYi - seller.intelSpentYi).toFixed(2));
+    }
+
+    const shortName = listing.shortName || (listing.kind === 'core_region' ? '界心方位' : WORLD_DARK_LAW_BY_ID[listing.lawId]?.name || listing.label);
+    const msg = `黑市成交！域外劫主「${buyerName}」买走你的「${shortName}」情报，实收 +${gainYi.toFixed(2)} 亿！`;
+    seller.log.push(`【${msg}】`);
+    sales.push({ listingId: listing.id, buyerName, shortName, gainYi, text: msg });
+  }
+
+  return sales;
 }
 
 /** 应对造物主降下的预警劫云（真雷劫 vs 假劫云心理博弈） */

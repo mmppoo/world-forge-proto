@@ -25,6 +25,7 @@ import {
   retreatFromWorld,
   postWorldIntel,
   buyWorldIntel,
+  settleAiIntelDemand,
   resolveInvaderTribulation,
 } from '../../src/engine/invaderLife.js';
 import {
@@ -33,6 +34,8 @@ import {
   getStarMapWorlds,
   findWorldBundleById,
   refreshForeignWorld,
+  syncPlayerExplorerToAssets,
+  scrollToTopInstant,
   openDrawer,
   showToast,
   fmtYearShort,
@@ -181,6 +184,7 @@ function renderStarMap(stage) {
       return;
     }
     res.explorer.log.push('初降异界，不妨先游历打探此界风闻、拜入宗门苦修，摸清暗律与界心方位再定进退。');
+    syncPlayerExplorerToAssets(res.explorer, w.name);
     st.activeExplorerRun = {
       worldId: w.id,
       invaderId: res.explorer.id,
@@ -189,7 +193,8 @@ function renderStarMap(stage) {
     st.explorerTab = 'log';
     st.expandedNpcId = null;
     notify();
-    showToast(`分神降生「${w.name}」，压境自【${res.explorer.realmName}】起步！`, 'ok');
+    scrollToTopInstant();
+    showToast(`分神降生「${w.name}」（已扣押金 ${res.explorer.ticketPaidYi} 亿），压境自【${res.explorer.realmName}】起步！`, 'ok');
   });
 }
 
@@ -238,10 +243,17 @@ function renderActiveInvader(stage) {
     </section>
   ` : '';
 
-  // 结算账单（严格统一带出奇珍 / 入场押金 / 净盈亏，零自相矛盾！）
+  // 结算账单（100% 透明写清界内摸宝、-15% 过界折损、黑市进账、押金与实际净盈亏，并同步家底！）
   let settledHtml = '';
   if (!isActive) {
-    const totalSpent = Number((exp.ticketPaidYi + exp.intelSpentYi).toFixed(2));
+    const rawLoot = Number(exp.lootValueYi || 0);
+    const keepLoot = exp.status === 'dead' ? 0 : Number((exp.keepLootYi ?? Number((rawLoot * (1 - BALANCE.economy.retreatTollRatio)).toFixed(2))));
+    const tollYi = exp.status === 'dead' ? 0 : Number((exp.retreatTollYi ?? Number((rawLoot - keepLoot).toFixed(2))));
+    const plunderYi = exp.status === 'broke_core' ? Number(exp.plunderYi || world.prizePoolValueYi || 0) : 0;
+    const intelEarned = Number(exp.intelEarnedYi || 0);
+    const ticketPaid = Number(exp.ticketPaidYi || 0);
+    const intelSpent = Number(exp.intelSpentYi || 0);
+
     const outcomeTitle =
       exp.status === 'broke_core' ? '破核灭界 · 满载而归！'
       : exp.status === 'retreated' || exp.status === 'evacuated' ? '抽身离界 · 安全脱身'
@@ -258,16 +270,24 @@ function renderActiveInvader(stage) {
         </div>
         ${exp.deathCause ? `<p class="settle-cause">${escHtml(exp.deathCause)}</p>` : ''}
         <div class="settle-ledger">
-          <div><span>带出奇珍/劫获 + 情报卖入</span><b>${exp.finalGotYi.toFixed(2)} 亿</b></div>
-          <div><span>入场押金 (${exp.ticketPaidYi}亿) + 买情报 (${exp.intelSpentYi}亿)</span><b>-${totalSpent.toFixed(2)} 亿</b></div>
-          <div class="is-total"><span>本趟净盈亏</span><b>${exp.netProfitYi >= 0 ? '+' : ''}${exp.netProfitYi.toFixed(2)} 亿</b></div>
+          <div><span>界内摸得奇珍</span><b>${rawLoot.toFixed(2)} 亿</b></div>
+          ${exp.status === 'dead'
+            ? `<div><span>身陨遗失奇珍</span><b>-${rawLoot.toFixed(2)} 亿</b></div>`
+            : `<div><span>过界折损 (-15%)</span><b>-${tollYi.toFixed(2)} 亿</b></div>`
+          }
+          ${plunderYi > 0 ? `<div><span>破核掠得催熟池 (9项全收)</span><b>+${plunderYi.toFixed(2)} 亿</b></div>` : ''}
+          <div><span>黑市卖情报进账</span><b>+${intelEarned.toFixed(2)} 亿</b></div>
+          <div><span>入场押金</span><b>-${ticketPaid.toFixed(2)} 亿</b></div>
+          ${intelSpent > 0 ? `<div><span>黑市购情报支出</span><b>-${intelSpent.toFixed(2)} 亿</b></div>` : ''}
+          <div class="is-total"><span>本趟实际净盈亏</span><b>${exp.netProfitYi >= 0 ? '+' : ''}${exp.netProfitYi.toFixed(2)} 亿</b></div>
         </div>
+        <div class="settle-sync-note">✦ 本趟净盈亏${plunderYi > 0 ? '及掠得 9 项家当' : ''}已同步入账至「超脱家底」</div>
         <button type="button" class="btn btn-primary full-w" id="btn-back-starmap">返回诸天星图 · 再闯他界</button>
       </section>
     `;
   }
 
-  // 中部三切卷轴内容
+  // 中部四切卷轴内容（历练 / 宗门活人 / 山河迁徙 / 残碑黑市）
   let tabBodyHtml = '';
   if (st.explorerTab === 'log') {
     const counterBanners = isActive && unbrokenKnown.length > 0 ? `
@@ -286,7 +306,7 @@ function renderActiveInvader(stage) {
 
     const brokenBadges = brokenKnown.length > 0 ? `
       <div class="broken-law-strip">
-        已反利用暗律：${brokenKnown.map((l) => `<span class="jade-pill">${escHtml(l.name)}·${escHtml(l.counterName)}</span>`).join('')}
+        <span>已反利用暗律：</span>${brokenKnown.map((l) => `<span class="jade-pill">${escHtml(l.name)}·${escHtml(l.counterName)}</span>`).join('<span class="pill-sep"> · </span>')}
       </div>
     ` : '';
 
@@ -301,10 +321,11 @@ function renderActiveInvader(stage) {
   } else if (st.explorerTab === 'locals') {
     const sectsHtml = reg.localSects.map((s) => {
       const isMine = exp.joinedSectId === s.id;
+      const daoAlignTxt = s.daoLabel === s.alignment ? `${s.daoLabel} · 嗜杀` : `${s.daoLabel} · ${s.alignment}`;
       return `
         <div class="local-card">
           <div class="local-head">
-            <b>${escHtml(s.name)} <small>${escHtml(s.daoLabel)} · ${escHtml(s.alignment)}</small></b>
+            <b>${escHtml(s.name)} <small>${escHtml(daoAlignTxt)}</small></b>
             <button type="button" class="mini ${isMine ? '' : 'is-primary'}" data-join-sect="${escHtml(s.id)}" ${!isActive || isMine ? 'disabled' : ''}>
               ${isMine ? '已拜入' : '拜入该宗'}
             </button>
@@ -344,8 +365,20 @@ function renderActiveInvader(stage) {
       <div class="locals-sec-title">本域在世活人（点击可阅百年履历）</div>
       ${npcsHtml}
     `;
+  } else if (st.explorerTab === 'map') {
+    tabBodyHtml = `
+      ${renderExplorerMapSvg(view)}
+      <p class="map-tip">点击与【${escHtml(reg.name)}】相连的疆域即可直接御风迁徙（耗 1 步）。</p>
+      <div class="local-card">
+        <div class="local-head">
+          <b>当前所在 · ${escHtml(reg.name)}</b>
+          <small>${escHtml(reg.terrain)} · 灵气 ${reg.aura}</small>
+        </div>
+        <p class="local-sub">${escHtml(reg.flavor)}</p>
+      </div>
+    `;
   } else {
-    // 山河舆图 + 前人血书 + 情报黑市
+    // 独立【残碑黑市】页签：首屏直见前人血书与黑市挂单，绝不被地图压在屏下！
     const canPostCore = Boolean(exp.confirmedCoreRegionId && !view.intelMarket.some((m) => m.intelKey === 'core_region'));
     const postableLaws = exp.knownDarkLaws.filter((lid) => !view.intelMarket.some((m) => m.intelKey === `law:${lid}`));
 
@@ -354,33 +387,46 @@ function renderActiveInvader(stage) {
            <b>本域前人血书残碑（${reg.deadPredecessors.length}）</b>
            ${reg.deadPredecessors.slice(-3).map((d) => `<p>${escHtml(d.text)}</p>`).join('')}
          </div>`
-      : '';
+      : `<div class="stele-box">
+           <b>本域前人血书残碑</b>
+           <p class="empty-note">本域暂未发现前人陨落残碑，可游历他域或留意黑市秘辛。</p>
+         </div>`;
 
     const marketHtml = `
       <div class="market-box">
         <div class="market-head">
           <b>诸天情报黑市</b>
-          <small>防重复挂单 · 90% 归卖家 / 10% 界碑税</small>
+          <small>90% 归卖家 · 10% 界碑税 · 已收 +${Number(exp.intelEarnedYi || 0).toFixed(2)}亿</small>
         </div>
         ${isActive && (canPostCore || postableLaws.length > 0) ? `
           <div class="market-post-row">
             ${canPostCore ? `<button type="button" class="mini is-primary" data-post-intel="core_region">挂卖界心方位</button>` : ''}
             ${postableLaws.map((lid) => {
               const nm = exp.knownDarkLawDetails.find((x) => x.id === lid)?.name || lid;
-              return `<button type="button" class="mini" data-post-intel="law:${escHtml(lid)}">挂卖【${escHtml(nm)}】</button>`;
+              return `<button type="button" class="mini is-primary" data-post-intel="law:${escHtml(lid)}">挂卖【${escHtml(nm)}】</button>`;
             }).join('')}
           </div>
         ` : ''}
         <div class="market-list">
           ${view.intelMarket.length === 0
-            ? '<p class="empty-note">黑市暂无挂单，探明暗律或界心后可挂单变现。</p>'
+            ? '<p class="empty-note">黑市暂无挂单，探明暗律或界心后可在此一键挂卖变现。</p>'
             : view.intelMarket.map((m) => {
-                const disabled = !isActive || m.sellerId === exp.id || m.boughtByMe || m.alreadyKnown;
-                const btnTxt = m.sellerId === exp.id ? '我的挂单' : m.boughtByMe ? '已购' : m.alreadyKnown ? '已掌握' : `买 ${m.priceYi}亿`;
+                const isMine = m.sellerId === exp.id;
+                const soldCnt = m.buyerCount || 0;
+                const soldGain = Number((m.priceYi * (1 - BALANCE.economy.intelTaxRatio) * soldCnt).toFixed(2));
+                const disabled = !isActive || isMine || m.boughtByMe || m.alreadyKnown;
+                const btnTxt = isMine
+                  ? (soldCnt > 0 ? `已成交 +${soldGain.toFixed(2)}亿` : '待成交')
+                  : m.boughtByMe ? '已购'
+                  : m.alreadyKnown ? '已掌握'
+                  : `买 ${m.priceYi}亿`;
                 return `
                   <div class="market-row">
-                    <span>${escHtml(m.label)} <small>by ${escHtml(m.sellerName)}</small></span>
-                    <button type="button" class="mini" data-buy-intel="${escHtml(m.id)}" ${disabled ? 'disabled' : ''}>${btnTxt}</button>
+                    <span>
+                      ${escHtml(m.label)}
+                      <small>by ${escHtml(m.sellerName)}${soldCnt > 0 ? ` · 成交${soldCnt}单` : ''}</small>
+                    </span>
+                    <button type="button" class="mini ${isMine && soldCnt > 0 ? 'market-sold-tag' : ''}" data-buy-intel="${escHtml(m.id)}" ${disabled ? 'disabled' : ''}>${btnTxt}</button>
                   </div>
                 `;
               }).join('')}
@@ -389,10 +435,8 @@ function renderActiveInvader(stage) {
     `;
 
     tabBodyHtml = `
-      ${renderExplorerMapSvg(view)}
-      <p class="map-tip">点击与【${escHtml(reg.name)}】相连的疆域即可直接御风迁徙（耗 1 步）。</p>
-      ${deadHtml}
       ${marketHtml}
+      ${deadHtml}
     `;
   }
 
@@ -431,7 +475,7 @@ function renderActiveInvader(stage) {
       ` : `
         <button type="button" class="choice" id="btn-exp-retreat">
           <span class="label">抽身离界</span>
-          <span class="hint">携宝 ${exp.lootValueYi.toFixed(2)}亿 脱身</span>
+          <span class="hint">摸宝${exp.lootValueYi.toFixed(2)}亿(折15%)</span>
         </button>
       `}
     </div>
@@ -477,12 +521,13 @@ function renderActiveInvader(stage) {
       </div>
 
       <div class="exp-col-right">
-        <!-- 中部三切正文卷轴 -->
+        <!-- 中部四切正文卷轴（历练 / 宗门活人 / 山河迁徙 / 残碑黑市） -->
         <section class="story-scroll exp-scroll-box">
-          <div class="mini-tabs">
-            <button type="button" class="tab ${st.explorerTab === 'log' ? 'is-active' : ''}" data-exp-tab="log">历练实录</button>
+          <div class="mini-tabs cols-4">
+            <button type="button" class="tab ${st.explorerTab === 'log' ? 'is-active' : ''}" data-exp-tab="log">历练</button>
             <button type="button" class="tab ${st.explorerTab === 'locals' ? 'is-active' : ''}" data-exp-tab="locals">宗门活人(${reg.localNpcs.length})</button>
-            <button type="button" class="tab ${st.explorerTab === 'map' ? 'is-active' : ''}" data-exp-tab="map">山河黑市</button>
+            <button type="button" class="tab ${st.explorerTab === 'map' ? 'is-active' : ''}" data-exp-tab="map">山河迁徙</button>
+            <button type="button" class="tab ${st.explorerTab === 'market' ? 'is-active' : ''}" data-exp-tab="market">残碑黑市</button>
           </div>
           <div class="exp-scroll-inner">${tabBodyHtml}</div>
         </section>
@@ -492,7 +537,16 @@ function renderActiveInvader(stage) {
     </div>
   `;
 
-  // 绑定三切页签
+  // 统一推进后促成黑市 AI 劫主成交 + 同步家底余额
+  const realExp = world.explorers.find((e) => e.id === exp.id);
+  const settleAfterAction = (opts = {}) => {
+    if (!realExp) return;
+    const sales = settleAiIntelDemand(world, realExp.id, opts);
+    syncPlayerExplorerToAssets(realExp, world.name);
+    for (const s of sales) showToast(s.text, 'gold');
+  };
+
+  // 绑定四切页签
   stage.querySelectorAll('[data-exp-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
       st.explorerTab = btn.getAttribute('data-exp-tab');
@@ -506,7 +560,10 @@ function renderActiveInvader(stage) {
       const resp = btn.getAttribute('data-trib');
       const r = resolveInvaderTribulation(world, ownerCreator, exp.id, resp);
       if (!r.ok) showToast(r.reason, 'warn');
-      else showToast(r.wasFake ? (r.bonus ? '看穿假劫云，战力 +7%！' : '竟是假劫云！') : '已接下紫霄真天雷！', r.wasFake ? 'gold' : 'info');
+      else {
+        showToast(r.wasFake ? (r.bonus ? '看穿假劫云，战力 +7%！' : '竟是假劫云！') : '已接下紫霄真天雷！', r.wasFake ? 'gold' : 'info');
+        settleAfterAction();
+      }
       notify();
     });
   });
@@ -522,14 +579,15 @@ function renderActiveInvader(stage) {
     });
   });
 
-  // 宗门拜入 / 活人展开 / 请教套话 / 手打弈道盘斩杀
+  // 宗门拜入（留在当前「宗门活人」页签，不打断找活人套话/斗法！）
   stage.querySelectorAll('[data-join-sect]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const r = interactSectOrNpc(world, ownerCreator, exp.id, { subAction: 'join_sect', sectId: btn.getAttribute('data-join-sect') });
       if (!r.ok) showToast(r.reason, 'warn');
       else {
-        st.explorerTab = 'log';
-        showToast(`已拜入「${r.sect.name}」！`, 'ok');
+        const extra = r.brokeCount > 0 ? ` 顺势破境【${r.newRealmName || r.explorer?.realmName}】！` : '';
+        showToast(`已拜入「${r.sect.name}」！${extra}`, r.brokeCount > 0 ? 'gold' : 'ok');
+        settleAfterAction();
       }
       notify();
     });
@@ -550,6 +608,7 @@ function renderActiveInvader(stage) {
       else {
         st.explorerTab = 'log';
         showToast(r.revealedLaw ? '从活人口中套出惊天暗律秘辛！' : '请教一番，获益匪浅！', r.revealedLaw ? 'gold' : 'info');
+        settleAfterAction();
       }
       notify();
     });
@@ -575,6 +634,7 @@ function renderActiveInvader(stage) {
           st.explorerTab = 'log';
           if (fin.won) showToast(`斩杀「${r.npc.name}」，夺宝 ${fin.lootYi} 亿！`, 'gold');
           else showToast(`不敌「${r.npc.name}」，分神陨落！`, 'danger');
+          settleAfterAction();
           notify();
         },
       });
@@ -594,6 +654,7 @@ function renderActiveInvader(stage) {
       }
       st.explorerTab = 'log';
       showToast(`已御风迁徙至【${view.mapRegions.find((x) => x.id === tid)?.name || tid}】！`, 'ok');
+      settleAfterAction();
       notify();
     });
   });
@@ -603,7 +664,7 @@ function renderActiveInvader(stage) {
     btn.addEventListener('click', () => {
       const r = postWorldIntel(world, exp.id, btn.getAttribute('data-post-intel'));
       if (!r.ok) showToast(r.reason, 'warn');
-      else showToast(`情报已挂上黑市（定价 ${r.listing.priceYi} 亿）！`, 'ok');
+      else showToast(`情报已挂上黑市（定价 ${r.listing.priceYi} 亿），推进游历或离界前将自动撮合劫主买单！`, 'ok');
       notify();
     });
   });
@@ -612,7 +673,10 @@ function renderActiveInvader(stage) {
     btn.addEventListener('click', () => {
       const r = buyWorldIntel(world, exp.id, btn.getAttribute('data-buy-intel'));
       if (!r.ok) showToast(r.reason, 'warn');
-      else showToast(`购得黑市秘辛「${r.listing.label}」！`, 'gold');
+      else {
+        syncPlayerExplorerToAssets(realExp, world.name);
+        showToast(`购得黑市秘辛「${r.listing.label}」！`, 'gold');
+      }
       notify();
     });
   });
@@ -623,7 +687,8 @@ function renderActiveInvader(stage) {
     if (!r.ok) showToast(r.reason, 'warn');
     else {
       st.explorerTab = 'log';
-      if (r.brokeCount > 0) showToast(`破境成功！晋升【${exp.realmName}】！`, 'gold');
+      if (r.brokeCount > 0) showToast(`破境成功！晋升【${r.newRealmName || r.explorer?.realmName}】！`, 'gold');
+      settleAfterAction();
     }
     notify();
   });
@@ -633,7 +698,9 @@ function renderActiveInvader(stage) {
     if (!r.ok) showToast(r.reason, 'warn');
     else {
       st.explorerTab = 'log';
-      if (r.lootedYi > 0) showToast(`游历寻得奇珍，折值 +${r.lootedYi} 亿！`, 'gold');
+      if (r.brokeCount > 0) showToast(`游历顿悟破境【${r.newRealmName || r.explorer?.realmName}】！`, 'gold');
+      else if (r.lootedYi > 0) showToast(`游历寻得奇珍，折值 +${r.lootedYi} 亿！`, 'gold');
+      settleAfterAction();
     }
     notify();
   });
@@ -645,6 +712,7 @@ function renderActiveInvader(stage) {
       st.explorerTab = 'log';
       if (r.poisoned) showToast('不好！误触【逆丹毒】，灵丹竟化黑火反噬！', 'danger');
       else showToast(`调息恢复 ${Math.round((r.healedPct || 0) * 100)}% 气血！`, 'ok');
+      settleAfterAction();
     }
     notify();
   });
@@ -673,7 +741,8 @@ function renderActiveInvader(stage) {
       onComplete: (fightRes) => {
         const fin = r.finalize(fightRes);
         st.explorerTab = 'log';
-        if (fin.won) showToast('破核灭界！100% 掠走催熟池全部家当！', 'gold');
+        settleAfterAction({ onRetreat: true });
+        if (fin.won) showToast('破核灭界！9 项催熟池家当已同步入账至超脱家底！', 'gold');
         else showToast('力竭败于天道化身，分神陨落！', 'danger');
         notify();
       },
@@ -681,10 +750,19 @@ function renderActiveInvader(stage) {
   });
 
   const doRetreat = () => {
+    // 离界前先清算黑市尚未成交的挂单，确保游侠情报顺利变现！
+    if (realExp) {
+      const sales = settleAiIntelDemand(world, realExp.id, { onRetreat: true });
+      for (const s of sales) showToast(s.text, 'gold');
+    }
     const r = retreatFromWorld(world, ownerCreator, exp.id);
     if (!r.ok) showToast(r.reason, 'warn');
-    else showToast(`安全抽身离界，净盈亏 ${r.netProfitYi >= 0 ? '+' : ''}${r.netProfitYi} 亿！`, 'ok');
+    else {
+      syncPlayerExplorerToAssets(r.explorer, world.name);
+      showToast(`抽身离界，净盈亏 ${r.netProfitYi >= 0 ? '+' : ''}${r.netProfitYi.toFixed(2)} 亿（已同步至超脱家底）！`, 'ok');
+    }
     notify();
+    scrollToTopInstant();
   };
   stage.querySelector('#btn-exp-retreat')?.addEventListener('click', doRetreat);
   stage.querySelector('#btn-hud-retreat')?.addEventListener('click', doRetreat);
@@ -695,6 +773,7 @@ function renderActiveInvader(stage) {
     }
     st.activeExplorerRun = null;
     notify();
+    scrollToTopInstant();
   });
 }
 

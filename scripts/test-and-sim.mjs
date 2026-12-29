@@ -74,6 +74,7 @@ import {
   retreatFromWorld,
   postWorldIntel,
   buyWorldIntel,
+  settleAiIntelDemand,
   resolveInvaderTribulation,
 } from '../src/engine/invaderLife.js';
 import {
@@ -371,10 +372,17 @@ function runWorldSimUnitTests() {
   const hpBeforeSafe = wLawA.explorers[0].hpPct;
   const safeRes = takePill(wLawA, cLawA, 'inv_check');
   const niDanCountered = Boolean(safeRes.ok && !safeRes.poisoned && wLawA.explorers[0].hpPct > hpBeforeSafe);
-  // 修炼触发折寿速修 → 暴涨修为且猛折寿元并识破 zhe_shou
+  // 修炼触发折寿速修 → 暴涨修为且猛折寿元并识破 zhe_shou + 校验破境返回新境界名（绝不慢一阶！）
   const ageBeforeCult = wLawA.explorers[0].age;
-  cultivate(wLawA, cLawA, 'inv_check');
+  const realmBeforeCult = wLawA.explorers[0].realmName;
+  const cultRes = cultivate(wLawA, cLawA, 'inv_check');
   const zheShouCaught = Boolean(wLawA.explorers[0].age - ageBeforeCult >= 25 && wLawA.explorers[0].knownDarkLaws.includes('zhe_shou'));
+  const breakthroughNewRealmOk = Boolean(
+    cultRes.ok &&
+    cultRes.brokeCount >= 1 &&
+    cultRes.newRealmName === wLawA.explorers[0].realmName &&
+    cultRes.newRealmName !== realmBeforeCult
+  );
   // 迁徙到核心域游历 → 锁定 coreRegionId
   travelRegion(wLawA, cLawA, 'inv_check', 'zhongzhou');
   roamAndInvestigate(wLawA, cLawA, 'inv_check');
@@ -385,10 +393,10 @@ function runWorldSimUnitTests() {
   breakDarkLaw(wLawA, 'inv_check', 'xue_ji');
   const shieldPost = getCoreDefenseStatus(wLawA).startShieldPct;
   checks.check5_invaderZeroLeakDiscoverAndCounterplay = Boolean(
-    previewNoLeak && viewNoLeak && niDanCaught && niDanCountered && zheShouCaught && coreLocked && shieldPost < shieldPre
+    previewNoLeak && viewNoLeak && niDanCaught && niDanCountered && zheShouCaught && breakthroughNewRealmOk && coreLocked && shieldPost < shieldPre
   );
 
-  // Check 6：造物主上帝之手（封门期点化/灵潮/大劫 + 开放期真假劫云限流/赐法老祖/化身截杀）
+  // Check 6：造物主上帝之手（封门期点化/灵潮/大劫 + 开放期真假劫云限流/赐法老祖/化身截杀 + 浮点1.4容差 + swapSession 0%血死透 + 开放期+0.35回复）
   const cGod = createCreatorProfile('天道主');
   const { world: wGod } = createSimWorld(cGod, {
     tierId: 'tier2',
@@ -403,9 +411,14 @@ function runWorldSimUnitTests() {
   const g2 = creatorGodAction(wGod, cGod, { kind: 'aura_surge', regionId: 'zhongzhou' });
   const g3 = creatorGodAction(wGod, cGod, { kind: 'trigger_calamity', regionId: 'beijing' });
   advanceWorldClock(wGod, cGod, wGod.sealHours);
+  // 校验开放期 +1h 权柄自然回复 +0.35
+  wGod.authorityPoints = 1.0;
+  advanceWorldClock(wGod, cGod, 1);
+  const openRegen035Ok = Math.abs(wGod.authorityPoints - 1.35) < 1e-6;
   wGod.authorityPoints = 4.0;
   enterWorldAsInvader(wGod, { id: 't1', name: '劫主甲', entryRegionId: 'nanhuang' });
   enterWorldAsInvader(wGod, { id: 't2', name: '劫主乙', entryRegionId: 'ximo' });
+  enterWorldAsInvader(wGod, { id: 't3', name: '劫主丙', entryRegionId: 'donghai' });
   const f1 = creatorGodAction(wGod, cGod, { kind: 'trib_fake', targetId: 't1' });
   const rFake = resolveInvaderTribulation(wGod, cGod, 't1', 'temper');
   const tooSoon = creatorGodAction(wGod, cGod, { kind: 'trib_fake', targetId: 't1' });
@@ -418,13 +431,39 @@ function runWorldSimUnitTests() {
   const elderTarget = wGod.npcs.find((n) => n.alive && n.isPeakElder);
   const blessOpen = creatorGodAction(wGod, cGod, { kind: 'bless_elder', npcId: elderTarget.id });
   const intercept = creatorGodAction(wGod, cGod, { kind: 'avatar_intercept', targetId: 't2' });
+  // 浮点精度 1.3999999 仍可发动 1.4 化身截杀 + swapSession(A=造物主42%赢, B=敌0%败) 结算后敌方 status==='dead' 且 hpPct===0 + 造物主拥有 2 次拆招机缘
+  wGod.authorityPoints = 1.3999999;
+  const forfeitBefore = wGod.economyLedger.forfeitedToCreatorYi;
+  const swapIntercept = creatorGodAction(wGod, cGod, { kind: 'avatar_intercept', targetId: 't3', interactive: true });
+  const swapStep1 = swapIntercept.ok ? swapIntercept.interactiveSession.step() : null;
+  const avatarHas2Counters = Boolean(swapStep1?.prompt?.interventionsLeft === 2);
+  const swapFin = swapIntercept.ok
+    ? swapIntercept.finalize({
+        winner: 'A',
+        A: { hpPct: 0.42 },
+        B: { hpPct: 0 },
+        finalHpPctA: 0.42,
+        finalHpPctB: 0,
+      })
+    : null;
+  const t3Exp = wGod.explorers.find((e) => e.id === 't3');
+  const swapKillExactOk = Boolean(
+    swapIntercept.ok &&
+    swapIntercept.swapSession === true &&
+    avatarHas2Counters &&
+    swapFin?.ok &&
+    swapFin.wonByCreator === true &&
+    t3Exp?.status === 'dead' &&
+    t3Exp?.hpPct === 0 &&
+    wGod.economyLedger.forfeitedToCreatorYi > forfeitBefore
+  );
   checks.check6_creatorGodHandSealingOpenAndRateLimits = Boolean(
-    g1.ok && g2.ok && g3.ok && f1.ok && rFake.ok && rFake.wasFake && rFake.bonus &&
+    g1.ok && g2.ok && g3.ok && openRegen035Ok && f1.ok && rFake.ok && rFake.wasFake && rFake.bonus &&
     !tooSoon.ok && f2.ok && !overSingle.ok && !overGlobalFake.ok && wGod.fakeTribUsed === 2 &&
-    blessOpen.ok && intercept.ok
+    blessOpen.ok && intercept.ok && swapKillExactOk
   );
 
-  // Check 7：情报黑市防同项重复挂单 + 买家真实获取情报
+  // Check 7：情报黑市防同项重复挂单 + 买家真实获取情报 + 游侠黑市自动撮合成交反馈
   const cMkt = createCreatorProfile('黑市主');
   const { world: wMkt } = createSimWorld(cMkt, {
     tierId: 'tier2', investTierId: 'standard', ecologyId: 'lingqi_abundant', darkLaws: ['ni_dan', 'xue_ji'], coreRegionId: 'donghai', seed: 'mkt-v5',
@@ -436,8 +475,13 @@ function runWorldSimUnitTests() {
   const pDup = postWorldIntel(wMkt, 'seller', 'core_region'); // 重复挂单必拒！
   enterWorldAsInvader(wMkt, { id: 'buyer', name: '后发劫主', mode: 'raider', entryRegionId: 'ximo' });
   const b1 = buyWorldIntel(wMkt, 'buyer', p1.listing?.id);
+  // 另测一条暗律挂单由过境 AI 劫主成交买单
+  wMkt.explorers[0].knownDarkLaws.push('ni_dan');
+  const pLaw = postWorldIntel(wMkt, 'seller', 'law:ni_dan');
+  const aiSales = settleAiIntelDemand(wMkt, 'seller', { onRetreat: true });
   checks.check7_intelMarketDedupeAndTransfer = Boolean(
-    p1.ok && !pDup.ok && b1.ok && wMkt.explorers[1].confirmedCoreRegionId === 'donghai' && wMkt.explorers[0].intelEarnedYi > 0
+    p1.ok && !pDup.ok && b1.ok && pLaw.ok && aiSales.length === 1 && aiSales[0].gainYi > 0 &&
+    wMkt.explorers[1].confirmedCoreRegionId === 'donghai' && wMkt.explorers[0].intelEarnedYi > 0
   );
 
   // Check 8：司命殿轮回点周上限 440/周 硬封顶 + 《永寂界碑》铭刻完整世界史

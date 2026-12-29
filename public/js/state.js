@@ -6,6 +6,9 @@
  */
 
 import {
+  gainBundle,
+} from '../../src/engine/laws.js';
+import {
   WORLD_TIERS,
   INVEST_TIERS,
   WORLD_ECOLOGIES,
@@ -231,6 +234,88 @@ export function resetAllState() {
   notify();
 }
 
+export function scrollToTopInstant() {
+  try {
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    if (document.documentElement) document.documentElement.scrollTop = 0;
+    if (document.body) document.body.scrollTop = 0;
+  } catch { /* ignore */ }
+}
+
+/**
+ * 幂等同步玩家域外分神收支至统一超脱家底（state.creator.assets）：
+ * - 入界押金、黑市买情报支出实时扣减仙晶
+ * - 黑市卖情报实收、安全离界实带奇珍实时入账仙晶
+ * - 破核灭界掠得的 9 项催熟池珍贵家当全量入账至 state.creator.assets
+ */
+export function syncPlayerExplorerToAssets(exp, worldName = '') {
+  if (!exp || !state.creator?.assets) return { changed: false, deltaXianjingYi: 0 };
+  const assets = state.creator.assets;
+  let deltaYi = 0;
+  let plunderSyncedNow = false;
+
+  const prevTicket = Number(exp._syncedTicketYi || 0);
+  const curTicket = Number(exp.ticketPaidYi || 0);
+  if (curTicket > prevTicket + 1e-6) {
+    deltaYi -= (curTicket - prevTicket);
+    exp._syncedTicketYi = curTicket;
+  }
+
+  const prevIntelSpent = Number(exp._syncedIntelSpentYi || 0);
+  const curIntelSpent = Number(exp.intelSpentYi || 0);
+  if (curIntelSpent > prevIntelSpent + 1e-6) {
+    deltaYi -= (curIntelSpent - prevIntelSpent);
+    exp._syncedIntelSpentYi = curIntelSpent;
+  }
+
+  const prevIntelEarned = Number(exp._syncedIntelEarnedYi || 0);
+  const curIntelEarned = Number(exp.intelEarnedYi || 0);
+  if (curIntelEarned > prevIntelEarned + 1e-6) {
+    deltaYi += (curIntelEarned - prevIntelEarned);
+    exp._syncedIntelEarnedYi = curIntelEarned;
+  }
+
+  if (exp.status !== 'active' && exp.status !== 'dead') {
+    const prevKeep = Number(exp._syncedKeepLootYi || 0);
+    const curKeep = Number(exp.keepLootYi || 0);
+    if (curKeep > prevKeep + 1e-6) {
+      deltaYi += (curKeep - prevKeep);
+      exp._syncedKeepLootYi = curKeep;
+    }
+  }
+
+  if (exp.status === 'broke_core' && exp.plunderedBundle && !exp._syncedPlundered) {
+    gainBundle(assets, exp.plunderedBundle);
+    exp._syncedPlundered = true;
+    plunderSyncedNow = true;
+  }
+
+  if (Math.abs(deltaYi) > 1e-6) {
+    assets.xianjing = Math.max(0, Math.round((Number(assets.xianjing) || 0) + deltaYi * 1e8));
+  }
+
+  if (exp.status !== 'active' && !exp._ledgerRecorded) {
+    exp._ledgerRecorded = true;
+    if (!Array.isArray(state.creator.explorerLedger)) state.creator.explorerLedger = [];
+    state.creator.explorerLedger.unshift({
+      id: exp.id,
+      worldName: worldName || '域外活界',
+      mode: exp.isRanger ? '游侠令' : '破核令',
+      status: exp.status,
+      netProfitYi: Number(exp.netProfitYi || 0),
+      lootValueYi: Number(exp.lootValueYi || 0),
+      keepLootYi: Number(exp.keepLootYi || 0),
+      intelEarnedYi: Number(exp.intelEarnedYi || 0),
+      plundered: exp.status === 'broke_core',
+    });
+    if (state.creator.explorerLedger.length > 12) {
+      state.creator.explorerLedger.length = 12;
+    }
+  }
+
+  return { changed: Math.abs(deltaYi) > 1e-6 || plunderSyncedNow, deltaXianjingYi: Number(deltaYi.toFixed(2)), plunderSyncedNow };
+}
+
 export function setRole(role) {
   state.activeRole = role === 'explorer' ? 'explorer' : 'creator';
   if (state.activeRole === 'explorer') {
@@ -240,6 +325,7 @@ export function setRole(role) {
     }
   }
   notify();
+  scrollToTopInstant();
 }
 
 export function cycleTheme() {
@@ -420,6 +506,7 @@ export function launchCreatorWorld() {
   state.creatorLogTab = 'chronicle';
   state.creatorReadyToExtract = false;
   notify();
+  scrollToTopInstant();
   showToast(`已开辟「${res.world.name}」，封门演化正式启动！`, 'ok');
   return res;
 }
@@ -694,6 +781,7 @@ export function startNewCreatorCycle() {
   state.creatorSelectedInvaderId = null;
   state.drawer = null;
   randomizeWorldName();
+  scrollToTopInstant();
 }
 
 export async function loadSimReport() {
