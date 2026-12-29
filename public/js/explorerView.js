@@ -1,609 +1,705 @@
 /**
- * 降临者单屏双态视图（public/js/explorerView.js）
- * - 选界态：严格一屏「诸天万界星图」（0 暗法则真名、0 AI 策略名泄密）+ 破核劫令/游侠行令 + 分神降生
- * - 闯界态：严格一屏（紧凑状态ctx条 + 4×4 战争迷雾沙盘 + 反利用/拆劫/打老祖/破界心上下文操作带 + 极简底条）
+ * 【域外 · 降生异界修仙】主界面（public/js/explorerView.js）
+ *
+ * 100% 复刻《这仙我修定了》本体修仙手感：
+ * 1. 未入界 · 诸天万界星图：展示 3 座活界，严格只读 getStarMapWorldPreview（绝对零暗法则与策略名泄密！）
+ * 2. 已入界 · 本体同款异界修仙：顶部人物 HUD + 雷劫拆招条 + 中部三切正文卷轴（历练实录/本域宗门与活人/山河舆图与黑市）+ 底部 2×3 行动钮
  */
 
-import { BOARD_CARD_BY_ID, coordKey, getNeighbors, isEdgeCoord } from '../../src/engine/boardData.js';
 import {
-  advanceBoardClock,
-  enterBoardWorld,
-  getExplorerBoardView,
-  stepBoardTile,
-  scoutBoardTile,
-  interactTreasureTile,
-  triggerTileCounterplay,
-  fightTileGuardian,
-  attackBoardCore,
-  postCoordIntel,
-  retreatFromBoard,
-  resolveBoardTribulation,
-  getCoreDefenseStatus,
-} from '../../src/engine/boardSim.js';
-import { COMBAT_STYLE_BY_ID } from '../../src/engine/laws.js';
+  BALANCE,
+  COMBAT_STYLE_BY_ID,
+  WORLD_TIER_BY_ID,
+} from '../../src/engine/worldConfig.js';
+import {
+  getStarMapWorldPreview,
+  enterWorldAsInvader,
+  getInvaderView,
+  cultivate,
+  roamAndInvestigate,
+  takePill,
+  breakDarkLaw,
+  interactSectOrNpc,
+  travelRegion,
+  assaultWorldCore,
+  retreatFromWorld,
+  postWorldIntel,
+  buyWorldIntel,
+  resolveInvaderTribulation,
+} from '../../src/engine/invaderLife.js';
 import {
   getState,
   notify,
+  getStarMapWorlds,
+  findWorldBundleById,
+  refreshForeignWorld,
   openDrawer,
   showToast,
-  getStarmapEntries,
-  findWorldEntryById,
-  buildBlindWorldOmen,
-  fmtYi,
-  fmtYears,
+  fmtYearShort,
+  escHtml,
 } from './state.js';
-import { renderExplorerFogBoard } from './boardRender.js';
-import { openYidaoModal } from './yidaoModal.js';
+import { renderExplorerMapSvg } from './mapSvg.js';
+import { openYidaoBattleModal } from './yidaoModal.js';
 
-function esc(s) {
-  return String(s ?? '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;');
-}
+// =========================================================================
+// 一、诸天万界星图（严格零泄密）
+// =========================================================================
 
-/** 1. 干净一屏的「诸天万界星图」（严格零泄密） */
-function renderStarmapView(container) {
+function renderStarMap(stage) {
   const st = getState();
-  const entries = getStarmapEntries();
-  if (entries.length > 0 && !entries.some((e) => e.id === st.explorer.selectedWorldId)) {
-    st.explorer.selectedWorldId = entries[0].id;
+  const entries = getStarMapWorlds();
+  if (!entries.some((e) => e.world.id === st.explorerSelectedWorldId) && entries.length > 0) {
+    st.explorerSelectedWorldId = entries[0].world.id;
   }
-  const selectedEntry = entries.find((e) => e.id === st.explorer.selectedWorldId) || entries[0];
-  const style = COMBAT_STYLE_BY_ID[st.explorer.styleId] || COMBAT_STYLE_BY_ID.karma_reckon;
 
-  const listHtml = entries.map((entry) => {
-    const w = entry.world;
-    const isSel = selectedEntry && selectedEntry.id === entry.id;
-    const fallenCount = w.explorers.filter((e) => e.status === 'dead').length;
-    const boneTotal = w.tiles.flat().reduce((s, t) => s + t.bones.length, 0);
-    const deadShown = Math.max(fallenCount, boneTotal);
-    const omen = buildBlindWorldOmen(w);
-    const phaseNote = w.phase === 'sealed' ? '封门待开' : '界门洞开';
+  const selectedEntry = entries.find((e) => e.world.id === st.explorerSelectedWorldId) || entries[0];
+  const selWorld = selectedEntry?.world;
+  const selPreview = selWorld ? getStarMapWorldPreview(selWorld) : null;
+  const tier = selWorld ? WORLD_TIER_BY_ID[selWorld.tierId] : null;
+  const raiderTicket = selPreview && tier ? (selPreview.prizePoolValueYi * tier.entryTicketRatio).toFixed(2) : '0';
+  const rangerTicket = selPreview ? (selPreview.prizePoolValueYi * BALANCE.economy.rangerTicketRatio).toFixed(2) : '0';
+  const expStyle = COMBAT_STYLE_BY_ID[st.explorerStyleConfig.styleId] || COMBAT_STYLE_BY_ID.karma_reckon;
 
+  const cardsHtml = entries.map((entry) => {
+    const pv = getStarMapWorldPreview(entry.world);
+    const active = pv.id === st.explorerSelectedWorldId;
+    const isEnded = pv.phase !== 'open';
     return `
-      <button type="button" class="star-card ${isSel ? 'selected' : ''}" data-star-world="${w.id}">
-        <div class="star-card-top">
-          <div class="star-name">${esc(w.name)}</div>
-          <span class="star-tag">${entry.isOwnWorld ? '本尊活界 · ' : ''}${phaseNote}</span>
+      <button type="button" class="star-card ${active ? 'is-active' : ''}" data-star-world="${escHtml(pv.id)}">
+        <div class="star-head">
+          <b>${escHtml(pv.name)}${entry.isOwnWorld ? ' <em class="own-tag">本尊亲造</em>' : ''}</b>
+          <span class="star-pool">催熟池 ${pv.prizePoolValueYi.toFixed(1)} 亿</span>
         </div>
-        <div class="star-omen">天象：${esc(omen)}</div>
-        <div class="star-metrics">
-          <span class="star-pill">演化 <b>${fmtYears(w.evolvedYears)}</b></span>
-          <span class="star-pill">准入 <b>${esc(w.realmCapLabel)}</b></span>
-          <span class="star-pill">催熟池 <b>${fmtYi(w.prizePoolValueYi)}</b></span>
-          <span class="star-pill">残灯 <b>${deadShown}</b> 盏</span>
+        <div class="star-meta">
+          <span>${escHtml(pv.ecologyName)} · 演 ${escHtml(fmtYearShort(pv.yearsEvolved))}</span>
+          <span>准入 ${escHtml(pv.realmCapLabel)} · 陨落 ${pv.fallenInvaderCount} 人 · 余 ${pv.remainingOpenHours}h</span>
         </div>
+        <p class="star-omen">${escHtml(pv.externalOmens.join(' '))}</p>
+        ${isEnded ? '<span class="star-ended-tag">此界已定局 · 点下方可焕新</span>' : ''}
       </button>
     `;
   }).join('');
 
-  const ticketRaider = selectedEntry ? fmtYi(selectedEntry.world.ticketValueYi) : '--';
-  const ticketRanger = selectedEntry ? fmtYi(selectedEntry.world.rangerTicketValueYi) : '--';
+  const canEnter = Boolean(selPreview && selPreview.phase === 'open');
 
-  container.innerHTML = `
+  stage.innerHTML = `
     <div class="starmap-shell">
-      <div class="starmap-head">
-        <div>
-          <div class="starmap-title">诸天万界星图</div>
-          <div class="starmap-sub">只观模糊天象，入界凭四邻感知与白骨残灯推理破局</div>
+      <section class="px-panel starmap-list-panel">
+        <div class="gen-subhead">
+          <span>诸天万界星图（择一活界分神降生）</span>
+          <small>仅见外部天象 · 暗律与界心须入界亲探</small>
         </div>
-        <button type="button" class="ctx-chip clickable" data-open-drawer="avatarConfig" data-drawer-target="explorer">
-          ${esc(style.name.slice(0, 4))} 4招 ▾
-        </button>
-      </div>
+        <div class="star-list">${cardsHtml}</div>
+      </section>
 
-      <div class="star-list">${listHtml}</div>
+      <section class="px-panel starmap-order-panel">
+        <div class="gen-subhead">
+          <span>择入界令符</span>
+          <small>分神压境入界 · 修一世浓缩仙途</small>
+        </div>
+        <div class="token-grid">
+          <button type="button" class="token-card ${st.explorerTokenMode === 'raider' ? 'is-active' : ''}" data-pick-token="raider">
+            <div class="token-top">
+              <b>破核劫令</b>
+              <small>押金 ${raiderTicket} 亿</small>
+            </div>
+            <p>可斩老祖、直捣界心，赢则 100% 掠走造物主全部催熟池！</p>
+          </button>
+          <button type="button" class="token-card ${st.explorerTokenMode === 'ranger' ? 'is-active' : ''}" data-pick-token="ranger">
+            <div class="token-top">
+              <b>游侠行令</b>
+              <small>轻押 ${rangerTicket} 亿</small>
+            </div>
+            <p>不可强攻界心，专采奇珍、探暗律挂黑市卖情报稳赚撤离。</p>
+          </button>
+        </div>
 
-      <div class="token-switch">
-        <button type="button" class="token-card ${st.explorer.entryMode === 'raider' ? 'selected' : ''}" data-entry-mode="raider">
-          <div class="token-title"><span>破核劫令</span><span style="color:var(--gold)">押 ${ticketRaider}</span></div>
-          <div class="token-desc">强攻真界心，独吞或瓜分 100% 催熟池</div>
-        </button>
-        <button type="button" class="token-card ${st.explorer.entryMode === 'ranger' ? 'selected' : ''}" data-entry-mode="ranger">
-          <div class="token-title"><span>游侠行令</span><span style="color:var(--jade)">押 ${ticketRanger}</span></div>
-          <div class="token-desc">轻门票摸宝、挂黑市卖坐标，边缘速撤</div>
-        </button>
-      </div>
+        <div class="gen-avatar-row">
+          <button type="button" class="mini full-w avatar-trigger" id="btn-exp-style">
+            <span>分神 4 招打法 · <b>${escHtml(expStyle.name)}</b></span>
+            <em>调整流派与藏招 ▾</em>
+          </button>
+        </div>
 
-      <div class="dock-actions">
-        <button type="button" class="main-btn gold" id="btn-enter-world" ${selectedEntry ? '' : 'disabled'}>
-          分神降生 · 闯入此界
-        </button>
-      </div>
+        <div class="starmap-cta">
+          ${canEnter ? `
+            <button type="button" class="btn btn-primary full-w" id="btn-enter-world">
+              分神降生 · 踏入「${escHtml(selPreview.name)}」
+            </button>
+          ` : `
+            <button type="button" class="btn btn-primary full-w" id="btn-refresh-foreign">
+              重寻新活界 · 焕新星图
+            </button>
+          `}
+        </div>
+      </section>
     </div>
   `;
 
-  container.querySelectorAll('[data-open-drawer]').forEach((el) => {
-    el.addEventListener('click', () => {
-      openDrawer(el.getAttribute('data-open-drawer'), { target: 'explorer' });
-    });
-  });
-
-  container.querySelectorAll('[data-star-world]').forEach((btn) => {
+  stage.querySelectorAll('[data-star-world]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      st.explorer.selectedWorldId = btn.getAttribute('data-star-world');
-      notify(false);
+      st.explorerSelectedWorldId = btn.getAttribute('data-star-world');
+      notify();
     });
   });
 
-  container.querySelectorAll('[data-entry-mode]').forEach((btn) => {
+  stage.querySelectorAll('[data-pick-token]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      st.explorer.entryMode = btn.getAttribute('data-entry-mode');
-      notify(false);
+      st.explorerTokenMode = btn.getAttribute('data-pick-token');
+      notify();
     });
   });
 
-  container.querySelector('#btn-enter-world')?.addEventListener('click', () => {
+  stage.querySelector('#btn-exp-style')?.addEventListener('click', () => {
+    openDrawer('avatar', { target: 'explorer' });
+  });
+
+  stage.querySelector('#btn-refresh-foreign')?.addEventListener('click', () => {
+    if (selWorld && !selectedEntry.isOwnWorld) {
+      refreshForeignWorld(selWorld.id);
+      notify();
+      showToast('已重寻一座新演成的域外活界！', 'ok');
+    }
+  });
+
+  stage.querySelector('#btn-enter-world')?.addEventListener('click', () => {
     if (!selectedEntry) return;
-    const { world, creator } = selectedEntry;
-    if (world.phase === 'sealed') {
-      advanceBoardClock(world, creator, Math.max(0.5, world.sealHours - world.clockHour));
-    }
-    if (world.phase !== 'open') {
-      showToast('此界已过开放期，请择他界降生！');
-      return;
-    }
-
-    const pid = `player-${Date.now().toString(36)}`;
-    const isRanger = st.explorer.entryMode === 'ranger';
-    const ent = enterBoardWorld(world, {
-      id: pid,
-      name: isRanger ? '云游剑客(你)' : '破界道友(你)',
-      archetype: isRanger ? 'ranger_broker' : 'detective_raider',
-      isRanger,
-      styleId: st.explorer.styleId,
-      slots: st.explorer.slots,
-      feintSlot: st.explorer.feintSlot,
-      feintTell: st.explorer.feintTell,
-      powerMul: isRanger ? 0.94 : 1.06,
-      intelligence: 0.85,
-      interventions: 3,
+    const w = selectedEntry.world;
+    const styleCfg = st.explorerStyleConfig;
+    const styleMeta = COMBAT_STYLE_BY_ID[styleCfg.styleId] || COMBAT_STYLE_BY_ID.karma_reckon;
+    const res = enterWorldAsInvader(w, {
+      name: '太初分神',
+      mode: st.explorerTokenMode,
+      archetype: 'manual_player',
+      styleId: styleCfg.styleId,
+      main: styleMeta.main,
+      slots: [...styleCfg.slots],
+      combatIntelligence: 0.85,
     });
-    if (!ent.ok) {
-      showToast(ent.reason);
+    if (!res.ok) {
+      showToast(res.reason || '入界失败', 'warn');
       return;
     }
-
-    st.explorer.activeWorldId = world.id;
-    st.explorer.playerId = pid;
-    st.explorer.selectedCell = null;
-    st.explorer.scoutMode = false;
-    st.explorer.lastLog = `分神降临「${world.name}」！任选 4×4 外圈边缘 12 格之一免费踏入翻雾！`;
-    showToast(`已入「${world.name}」，点击外圈亮边格免费降生！`);
+    res.explorer.log.push('初降异界，不妨先游历打探此界风闻、拜入宗门苦修，摸清暗律与界心方位再定进退。');
+    st.activeExplorerRun = {
+      worldId: w.id,
+      invaderId: res.explorer.id,
+      isOwnWorld: selectedEntry.isOwnWorld,
+    };
+    st.explorerTab = 'log';
+    st.expandedNpcId = null;
     notify();
+    showToast(`分神降生「${w.name}」，压境自【${res.explorer.realmName}】起步！`, 'ok');
   });
 }
 
-/** 2. 单屏战争迷雾闯界态 */
-function renderFogRunView(container, entry, exp) {
+// =========================================================================
+// 二、已入界 · 本体同款异界修仙主界面
+// =========================================================================
+
+function renderActiveInvader(stage) {
   const st = getState();
-  const { world, creator } = entry;
-  const view = getExplorerBoardView(world, exp.id);
-  const hpPct = Math.max(0, Math.round(exp.hpPct * 100));
-
-  // 顶部紧凑状态条
-  const ctxHtml = `
-    <div class="ctx-bar">
-      <div class="ctx-stat-row">
-        <span class="ctx-stat"><b>${esc(world.realmCapLabel.slice(0, 4))}</b></span>
-        <span class="ctx-stat hp ${hpPct <= 40 ? 'low' : ''}">血<b>${hpPct}%</b></span>
-        <span class="ctx-stat">寿<b>${exp.lifespan}</b></span>
-        <span class="ctx-stat en">精<b>${exp.energy}/${exp.maxEnergy}</b></span>
-        <span class="ctx-stat">宝<b>${fmtYi(exp.bagValueYi)}</b></span>
-      </div>
-      <div style="display:flex;gap:4px;flex-shrink:0">
-        <button type="button" class="ctx-chip clickable" data-open-drawer="market" id="btn-market">黑市</button>
-        <button type="button" class="ctx-chip clickable" id="btn-back-starmap">星图</button>
-      </div>
-    </div>
-  `;
-
-  const boardHtml = renderExplorerFogBoard({
-    world,
-    exp,
-    view,
-    selectedCell: st.explorer.selectedCell || view.pos,
-    scoutMode: st.explorer.scoutMode,
-  });
-
-  // 上下文操作带：劫云预警 > 选中格动作 > 全局默认指引
-  let stripClass = 'action-strip';
-  let descHtml = esc(st.explorer.lastLog);
-  let btnsHtml = '';
-
-  const selPos = st.explorer.selectedCell || view.pos;
-  const selCell = selPos ? view.gridView[selPos[0]][selPos[1]] : null;
-
-  if (exp.status !== 'active') {
-    descHtml = exp.status === 'broke_core'
-      ? `<b>破核大捷！</b>掠得催熟池与珍宝共计 ${fmtYi(exp.lootValueYi)}！`
-      : exp.status === 'retreated'
-        ? `<b>携宝安撤！</b>净得 ${fmtYi(exp.lootValueYi)}，情报赚 ${fmtYi(exp.intelEarnedYi)}。`
-        : `<b>道身陨落：</b>${esc(exp.deathReason || '化作此界一盏白骨残灯')}。`;
-    btnsHtml = `
-      <button type="button" class="act-btn primary" id="btn-open-exp-settle">查看战果</button>
-      <button type="button" class="act-btn" id="btn-leave-run">重返诸天星图</button>
-    `;
-  } else if (exp.pendingTribulation) {
-    stripClass += ' trib-alert';
-    descHtml = `<b style="color:var(--crimson)">⚡ 九霄劫云压顶！</b>${esc(exp.pendingTribulation.warningText)}`;
-    btnsHtml = `
-      <button type="button" class="act-btn cyan" data-trib-choice="dodge" ${exp.energy < 2 ? 'disabled' : ''}>散宝避雷(-2精)</button>
-      <button type="button" class="act-btn" data-trib-choice="hold" ${exp.energy < 1 ? 'disabled' : ''}>停步避锋(-1精)</button>
-      <button type="button" class="act-btn danger" data-trib-choice="temper">硬扛淬体(赌假云)</button>
-    `;
-  } else if (selCell && !selCell.fog) {
-    const [r, c] = [selCell.row, selCell.col];
-    const actBtns = [];
-
-    // 1. 金色反利用破局大招（最优先高亮！）
-    if (selCell.counterplays && selCell.counterplays.length > 0) {
-      stripClass += ' syn-flash';
-      for (const cp of selCell.counterplays) {
-        actBtns.push(`<button type="button" class="act-btn primary" data-exp-act="counterplay" data-cp-id="${cp.id}" data-coord="${r},${c}">⚡ ${esc(cp.name)}</button>`);
-      }
-      descHtml = `<b>可反利用破局！</b>${esc(selCell.counterplays[0].desc)}`;
-    } else if (selCell.cardId === 'bao_ge' && !selCell.treasureLooted) {
-      const isTrap = selCell.synergyIds.includes('qian_jin_you_sha');
-      descHtml = isTrap
-        ? `<b>千金诱杀阵 · 秘阁：</b>宝光翻倍却藏贪雾，忍贪可反削界心守将！`
-        : `<b>藏宝秘阁：</b>异界奇珍满架，可取宝入囊。`;
-      actBtns.push(`<button type="button" class="act-btn primary" data-exp-act="treasure-take" data-coord="${r},${c}">拿秘宝</button>`);
-      actBtns.push(`<button type="button" class="act-btn jade" data-exp-act="treasure-refuse" data-coord="${r},${c}">${isTrap ? '空囊破执！' : '留宝不贪'}</button>`);
-    } else if (selCell.cardId === 'world_core') {
-      const def = getCoreDefenseStatus(world);
-      descHtml = `<b>真·世界核心！</b>护核锁链 ${def.activeGuardChains} 条 · 护盾 ${Math.round(def.startShieldPct * 100)}% · 催熟池 <b>${fmtYi(world.prizePoolValueYi)}</b>`;
-      if (!exp.isRanger) {
-        actBtns.push(`<button type="button" class="act-btn danger" data-exp-act="attack-core">⚔ 强攻世界核心！</button>`);
-      }
-    } else if (selCell.category === 'infra' && selCell.realmLabel && !selCell.defeated) {
-      descHtml = `<b>${esc(selCell.displayName)}</b>（${esc(selCell.realmLabel)} · 血${Math.round(selCell.hpPct * 100)}%）${selCell.synergyIds.includes('hu_he_suo_lian') ? ' · 连着护核锁链！' : ''}`;
-      actBtns.push(`<button type="button" class="act-btn danger" data-exp-act="fight-guardian" data-coord="${r},${c}">⚔ 斩老祖(弈道盘)</button>`);
-    } else {
-      const sigSummary = Object.entries(selCell.neighborSignals || {})
-        .filter(([, v]) => v)
-        .map(([k, v]) => `${{ north: '上', south: '下', west: '左', east: '右' }[k]}${v}`)
-        .join(' ');
-      descHtml = `<b>${esc(selCell.displayName)}</b>${sigSummary ? ` · 四邻感知：<b>${sigSummary}</b>` : ' · 四邻平稳'}${selCell.hasBoneLantern ? ` · 🕯「${esc(selCell.boneLanternText)}」` : ''}`;
-    }
-
-    // 快捷辅助钮：优先保证边缘撤离可见 + 方向化探识煞气 + 精简卖情报
-    const DIR_CN = { north: '上', south: '下', west: '左', east: '右' };
-    const innerShaNb = getNeighbors(r, c).find((nb) => {
-      const nbC = view.gridView[nb.r][nb.c];
-      return nbC.fog && !nbC.scouted && selCell.neighborSignals?.[nb.key] === '煞';
-    });
-    if (selCell.isEdge) {
-      actBtns.push(`<button type="button" class="act-btn jade" data-exp-act="retreat" data-coord="${r},${c}">携宝撤离</button>`);
-    }
-    if (innerShaNb && exp.energy >= 1) {
-      actBtns.push(`<button type="button" class="act-btn cyan" data-exp-act="scout-coord" data-coord="${innerShaNb.r},${innerShaNb.c}">探${DIR_CN[innerShaNb.key]}邻煞</button>`);
-    }
-    if (selCell.cardId && !exp.postedIntelCoords.includes(coordKey(r, c))) {
-      actBtns.push(`<button type="button" class="act-btn" data-exp-act="post-intel" data-coord="${r},${c}">卖情报</button>`);
-    }
-
-    btnsHtml = actBtns.join('');
-  } else if (selCell && selCell.fog && selCell.hasBoneLantern) {
-    descHtml = `🕯 <b>白骨残灯遗言：</b>「${esc(selCell.boneLanternText)}」—— 周边恐有凶险陷阱！`;
+  const run = st.activeExplorerRun;
+  const bundle = findWorldBundleById(run.worldId);
+  if (!bundle) {
+    st.activeExplorerRun = null;
+    renderStarMap(stage);
+    return;
   }
 
-  const stripHtml = `
-    <div class="${stripClass}">
-      <div class="action-desc"><div class="action-desc-text">${descHtml}</div></div>
-      ${btnsHtml ? `<div class="action-btns">${btnsHtml}</div>` : ''}
-    </div>
-  `;
-
-  // 底部紧凑功能栏（手机端仅占 ~72px，确保全屏 <= 844px！）
-  const allCounterplayCells = [];
-  for (const k of exp.explored) {
-    const [r, c] = k.split(',').map(Number);
-    const cell = view.gridView[r][c];
-    if (cell.counterplays?.length) allCounterplayCells.push({ r, c, cp: cell.counterplays[0] });
+  const { world, ownerCreator, isOwnWorld } = bundle;
+  const view = getInvaderView(world, run.invaderId);
+  if (!view) {
+    st.activeExplorerRun = null;
+    renderStarMap(stage);
+    return;
   }
 
-  const boneEntries = world.tiles.flat().filter((t) => t.bones.length > 0);
-  const desktopSideHtml = `
-    <div class="desktop-only">
-      <div class="side-section-title"><span>扫雷感知图例 & 破局提示</span><span>${exp.hasSpringWater ? '💧 怀揣清泉水' : '未取清泉水'}</span></div>
-      <div class="mini-list-item" style="flex-wrap:wrap;gap:5px;justify-content:flex-start">
-        <span class="ctx-chip"><b>腥</b> 毒瘴</span>
-        <span class="ctx-chip"><b>雷</b> 雷池</span>
-        <span class="ctx-chip"><b>煞</b> 界心/老祖</span>
-        <span class="ctx-chip"><b>宝</b> 秘阁</span>
-        <span class="ctx-chip"><b>诡</b> 暗律</span>
-        <span class="ctx-chip"><b>灵</b> 灵泉</span>
-      </div>
-      <div class="side-section-title" style="margin-top:4px"><span>白骨残灯遗言（${boneEntries.length} 处）</span></div>
-      <div class="side-scroll">
-        ${boneEntries.length > 0
-          ? boneEntries.map((t) => `<div class="mini-list-item"><span>🕯 (${t.row + 1},${t.col + 1}) ${esc(t.bones[t.bones.length - 1].cause)}</span></div>`).join('')
-          : `<div class="mini-list-item" style="color:var(--text-muted)">此界尚未点亮白骨残灯。</div>`
-        }
-      </div>
-    </div>
-  `;
+  const exp = view.explorer;
+  const reg = view.currentRegion;
+  const isActive = exp.status === 'active';
+  const hpPctNum = Math.max(0, Math.min(100, Math.round(exp.hpPct * 100)));
+  const xpPctNum = Math.max(0, Math.min(100, Math.round((exp.xp / Math.max(1, exp.xpToNext)) * 100)));
+  const remHours = Math.max(0, world.openEndHour - world.clockHour).toFixed(1);
+  const joinedSect = exp.joinedSectId ? world.sects.find((s) => s.id === exp.joinedSectId) : null;
+  const hasCoreHere = Boolean(exp.confirmedCoreRegionId === reg.id && !exp.isRanger);
+  const unbrokenKnown = (exp.knownDarkLawDetails || []).filter((d) => !d.isBroken);
+  const brokenKnown = (exp.knownDarkLawDetails || []).filter((d) => d.isBroken);
 
-  const dockHtml = `
-    <div class="dock-panel">
-      <div class="legend-strip mobile-only" aria-label="四邻感知印章图例">
-        <span class="legend-item"><i class="legend-dot sig-腥">腥</i>毒</span>
-        <span class="legend-item"><i class="legend-dot sig-雷">雷</i>雷</span>
-        <span class="legend-item"><i class="legend-dot sig-煞">煞</i>核/祖</span>
-        <span class="legend-item"><i class="legend-dot sig-宝">宝</i>秘阁</span>
-        <span class="legend-item"><i class="legend-dot sig-诡">诡</i>暗律</span>
-        <span class="legend-item"><i class="legend-dot sig-灵">灵</i>灵泉</span>
+  // 预警雷劫拆招条
+  const tribHtml = isActive && exp.pendingTribulation ? `
+    <section class="trib-alert-bar">
+      <div class="trib-title">⚡ ${escHtml(exp.pendingTribulation.warning)}</div>
+      <div class="trib-actions">
+        <button type="button" class="mini" data-trib="dodge" ${exp.stepsLeft <= 0 ? 'disabled' : ''}>散宝避雷 (-1步)</button>
+        <button type="button" class="mini" data-trib="hold">停步结印 (稳守)</button>
+        <button type="button" class="mini is-primary" data-trib="temper">硬扛淬体 (赌假雷)</button>
       </div>
-      ${desktopSideHtml}
-      <div class="dock-actions">
-        <button type="button" class="main-btn ${st.explorer.scoutMode ? 'gold' : ''}" id="btn-toggle-scout" ${exp.status !== 'active' || exp.explored.length === 0 ? 'disabled' : ''}>
-          ${st.explorer.scoutMode ? '探识模式：开（点雾查虚实）' : '探识虚实(防假核)'}
+    </section>
+  ` : '';
+
+  // 结算账单（严格统一带出奇珍 / 入场押金 / 净盈亏，零自相矛盾！）
+  let settledHtml = '';
+  if (!isActive) {
+    const totalSpent = Number((exp.ticketPaidYi + exp.intelSpentYi).toFixed(2));
+    const outcomeTitle =
+      exp.status === 'broke_core' ? '破核灭界 · 满载而归！'
+      : exp.status === 'retreated' || exp.status === 'evacuated' ? '抽身离界 · 安全脱身'
+      : '分神陨落 · 遗血残碑';
+    const outcomeCls = exp.status === 'broke_core' ? 'is-win' : exp.status === 'dead' ? 'is-lose' : 'is-safe';
+
+    settledHtml = `
+      <section class="px-panel exp-settle-card ${outcomeCls}">
+        <div class="settle-head">
+          <h3>${outcomeTitle}</h3>
+          <span class="settle-net ${exp.netProfitYi >= 0 ? 'is-pos' : 'is-neg'}">
+            净盈亏 ${exp.netProfitYi >= 0 ? '+' : ''}${exp.netProfitYi.toFixed(2)} 亿
+          </span>
+        </div>
+        ${exp.deathCause ? `<p class="settle-cause">${escHtml(exp.deathCause)}</p>` : ''}
+        <div class="settle-ledger">
+          <div><span>带出奇珍/劫获 + 情报卖入</span><b>${exp.finalGotYi.toFixed(2)} 亿</b></div>
+          <div><span>入场押金 (${exp.ticketPaidYi}亿) + 买情报 (${exp.intelSpentYi}亿)</span><b>-${totalSpent.toFixed(2)} 亿</b></div>
+          <div class="is-total"><span>本趟净盈亏</span><b>${exp.netProfitYi >= 0 ? '+' : ''}${exp.netProfitYi.toFixed(2)} 亿</b></div>
+        </div>
+        <button type="button" class="btn btn-primary full-w" id="btn-back-starmap">返回诸天星图 · 再闯他界</button>
+      </section>
+    `;
+  }
+
+  // 中部三切卷轴内容
+  let tabBodyHtml = '';
+  if (st.explorerTab === 'log') {
+    const counterBanners = isActive && unbrokenKnown.length > 0 ? `
+      <div class="counter-banner-list">
+        ${unbrokenKnown.map((law) => `
+          <div class="counter-banner">
+            <div>
+              <b>已识破暗律【${escHtml(law.name)}】</b>
+              <small>${escHtml(law.counterDesc)}</small>
+            </div>
+            <button type="button" class="mini is-primary" data-break-law="${escHtml(law.id)}">悟透「${escHtml(law.counterName)}」</button>
+          </div>
+        `).join('')}
+      </div>
+    ` : '';
+
+    const brokenBadges = brokenKnown.length > 0 ? `
+      <div class="broken-law-strip">
+        已反利用暗律：${brokenKnown.map((l) => `<span class="jade-pill">${escHtml(l.name)}·${escHtml(l.counterName)}</span>`).join('')}
+      </div>
+    ` : '';
+
+    const logs = [...exp.log].reverse().slice(0, 30);
+    tabBodyHtml = `
+      ${counterBanners}
+      ${brokenBadges}
+      <div class="exp-story-list">
+        ${logs.map((line, i) => `<p class="exp-log-p ${i === 0 ? 'is-latest' : ''}">${escHtml(line)}</p>`).join('')}
+      </div>
+    `;
+  } else if (st.explorerTab === 'locals') {
+    const sectsHtml = reg.localSects.map((s) => {
+      const isMine = exp.joinedSectId === s.id;
+      return `
+        <div class="local-card">
+          <div class="local-head">
+            <b>${escHtml(s.name)} <small>${escHtml(s.daoLabel)} · ${escHtml(s.alignment)}</small></b>
+            <button type="button" class="mini ${isMine ? '' : 'is-primary'}" data-join-sect="${escHtml(s.id)}" ${!isActive || isMine ? 'disabled' : ''}>
+              ${isMine ? '已拜入' : '拜入该宗'}
+            </button>
+          </div>
+          <p class="local-sub">门徒 ${s.disciples} · 占 ${s.regionCount} 域 · ${escHtml(s.history[s.history.length - 1] || '')}</p>
+        </div>
+      `;
+    }).join('') || '<div class="empty-note">本域暂无存活宗门</div>';
+
+    const npcsHtml = reg.localNpcs.map((n) => {
+      const isOpen = st.expandedNpcId === n.id;
+      return `
+        <div class="local-card ${n.isPeakElder ? 'is-peak' : ''}">
+          <div class="local-head" data-toggle-npc="${escHtml(n.id)}">
+            <div>
+              <b>${escHtml(n.name)} <small>${escHtml(n.title)}</small></b>
+              <div class="local-meta">${escHtml(n.realmName)} · ${n.age}岁 · ${escHtml(n.sectName)} · 战力 ${n.power.toFixed(2)}</div>
+            </div>
+            <span class="expand-hint">${isOpen ? '收起▴' : '生平▾'}</span>
+          </div>
+          ${isOpen ? `
+            <div class="npc-life-list">
+              ${n.history.map((h) => `<p>• ${escHtml(h)}</p>`).join('')}
+            </div>
+          ` : ''}
+          <div class="local-acts">
+            <button type="button" class="mini" data-talk-npc="${escHtml(n.id)}" ${!isActive ? 'disabled' : ''}>请教套话</button>
+            <button type="button" class="mini is-primary" data-fight-npc="${escHtml(n.id)}" ${!isActive ? 'disabled' : ''}>斩杀夺宝(弈道盘)</button>
+          </div>
+        </div>
+      `;
+    }).join('') || '<div class="empty-note">本域暂无在世本土修士</div>';
+
+    tabBodyHtml = `
+      <div class="locals-sec-title">本域宗门（${escHtml(reg.name)}）</div>
+      ${sectsHtml}
+      <div class="locals-sec-title">本域在世活人（点击可阅百年履历）</div>
+      ${npcsHtml}
+    `;
+  } else {
+    // 山河舆图 + 前人血书 + 情报黑市
+    const canPostCore = Boolean(exp.confirmedCoreRegionId && !view.intelMarket.some((m) => m.intelKey === 'core_region'));
+    const postableLaws = exp.knownDarkLaws.filter((lid) => !view.intelMarket.some((m) => m.intelKey === `law:${lid}`));
+
+    const deadHtml = reg.deadPredecessors.length > 0
+      ? `<div class="stele-box">
+           <b>本域前人血书残碑（${reg.deadPredecessors.length}）</b>
+           ${reg.deadPredecessors.slice(-3).map((d) => `<p>${escHtml(d.text)}</p>`).join('')}
+         </div>`
+      : '';
+
+    const marketHtml = `
+      <div class="market-box">
+        <div class="market-head">
+          <b>诸天情报黑市</b>
+          <small>防重复挂单 · 90% 归卖家 / 10% 界碑税</small>
+        </div>
+        ${isActive && (canPostCore || postableLaws.length > 0) ? `
+          <div class="market-post-row">
+            ${canPostCore ? `<button type="button" class="mini is-primary" data-post-intel="core_region">挂卖界心方位</button>` : ''}
+            ${postableLaws.map((lid) => {
+              const nm = exp.knownDarkLawDetails.find((x) => x.id === lid)?.name || lid;
+              return `<button type="button" class="mini" data-post-intel="law:${escHtml(lid)}">挂卖【${escHtml(nm)}】</button>`;
+            }).join('')}
+          </div>
+        ` : ''}
+        <div class="market-list">
+          ${view.intelMarket.length === 0
+            ? '<p class="empty-note">黑市暂无挂单，探明暗律或界心后可挂单变现。</p>'
+            : view.intelMarket.map((m) => {
+                const disabled = !isActive || m.sellerId === exp.id || m.boughtByMe || m.alreadyKnown;
+                const btnTxt = m.sellerId === exp.id ? '我的挂单' : m.boughtByMe ? '已购' : m.alreadyKnown ? '已掌握' : `买 ${m.priceYi}亿`;
+                return `
+                  <div class="market-row">
+                    <span>${escHtml(m.label)} <small>by ${escHtml(m.sellerName)}</small></span>
+                    <button type="button" class="mini" data-buy-intel="${escHtml(m.id)}" ${disabled ? 'disabled' : ''}>${btnTxt}</button>
+                  </div>
+                `;
+              }).join('')}
+        </div>
+      </div>
+    `;
+
+    tabBodyHtml = `
+      ${renderExplorerMapSvg(view)}
+      <p class="map-tip">点击与【${escHtml(reg.name)}】相连的疆域即可直接御风迁徙（耗 1 步）。</p>
+      ${deadHtml}
+      ${marketHtml}
+    `;
+  }
+
+  // 底部本体风 2×3 行动按钮
+  const pillHint = exp.brokenWorldLaws.includes('ni_dan') || exp.knownDarkLaws.includes('ni_dan')
+    ? '已破逆丹 · 戒丹吐纳回血'
+    : `余丹 ${exp.pills} 枚 · 疗伤回血`;
+
+  const actionDockHtml = isActive ? `
+    <div class="choices is-hub-grid exp-action-grid">
+      <button type="button" class="choice" id="btn-exp-cultivate" ${exp.pendingTribulation || exp.stepsLeft <= 0 ? 'disabled' : ''}>
+        <span class="label">闭关修炼</span>
+        <span class="hint">灵气${reg.aura} · 破境涨战力</span>
+      </button>
+      <button type="button" class="choice" id="btn-exp-roam" ${exp.pendingTribulation || exp.stepsLeft <= 0 ? 'disabled' : ''}>
+        <span class="label">游历打探</span>
+        <span class="hint">听史传·寻奇珍(${reg.specialtyLeft})</span>
+      </button>
+      <button type="button" class="choice" id="btn-exp-pill" ${exp.pendingTribulation ? 'disabled' : ''}>
+        <span class="label">服丹调息</span>
+        <span class="hint">${escHtml(pillHint)}</span>
+      </button>
+      <button type="button" class="choice" id="btn-exp-locals" ${exp.pendingTribulation ? 'disabled' : ''}>
+        <span class="label">本域交涉</span>
+        <span class="hint">宗门${reg.localSects.length} · 活人${reg.localNpcs.length}</span>
+      </button>
+      <button type="button" class="choice" id="btn-exp-travel" ${exp.pendingTribulation ? 'disabled' : ''}>
+        <span class="label">迁徙他域</span>
+        <span class="hint">展开六域山河图</span>
+      </button>
+      ${hasCoreHere ? `
+        <button type="button" class="choice is-primary is-extract-pulse" id="btn-exp-assault" ${exp.pendingTribulation ? 'disabled' : ''}>
+          <span class="label">⚔ 直捣界心！</span>
+          <span class="hint">决战天道化身夺 ${view.prizePoolValueYi.toFixed(1)}亿</span>
         </button>
-        ${allCounterplayCells.length > 0 && !(selCell && selCell.counterplays?.length > 0)
-          ? `<button type="button" class="main-btn gold pulse" data-exp-act="jump-counterplay" data-coord="${allCounterplayCells[0].r},${allCounterplayCells[0].c}" data-cp-id="${allCounterplayCells[0].cp.id}">⚡ ${esc(allCounterplayCells[0].cp.name)}</button>`
-          : `<button type="button" class="main-btn compact" data-open-drawer="market">残碑黑市(${world.intelMarket.length})</button>`
-        }
+      ` : `
+        <button type="button" class="choice" id="btn-exp-retreat">
+          <span class="label">抽身离界</span>
+          <span class="hint">携宝 ${exp.lootValueYi.toFixed(2)}亿 脱身</span>
+        </button>
+      `}
+    </div>
+  ` : '';
+
+  stage.innerHTML = `
+    <div class="exp-live-layout">
+      <div class="exp-col-left">
+        <!-- 本体同款人物 HUD -->
+        <section class="mobile-hud exp-hud">
+          <div class="exp-hud-top">
+            <div class="exp-identity">
+              <b>${escHtml(exp.name)}</b>
+              <span class="realm-badge">${escHtml(exp.realmName)}</span>
+              <span class="mode-badge">${exp.isRanger ? '游侠令' : '破核令'}</span>
+            </div>
+            ${isActive ? `<button type="button" class="mini-hud-exit" id="btn-hud-retreat">离界</button>` : ''}
+          </div>
+
+          <div class="mhud-bars">
+            <div class="mhud-bar-box">
+              <div class="mhud-bar-head"><span>气血</span><b>${hpPctNum}%</b></div>
+              <div class="mhud-track"><i class="mhud-fill is-hp" style="width:${hpPctNum}%"></i></div>
+            </div>
+            <div class="mhud-bar-box">
+              <div class="mhud-bar-head"><span>修为</span><b>${exp.xp}/${exp.xpToNext}</b></div>
+              <div class="mhud-track"><i class="mhud-fill is-xp" style="width:${xpPctNum}%"></i></div>
+            </div>
+          </div>
+
+          <div class="mhud-meta-grid">
+            <span>所在：<b>${escHtml(reg.name)}</b></span>
+            <span>精力：<b>${exp.stepsLeft}/${exp.maxSteps}步</b></span>
+            <span>寿元：<b>${Math.round(exp.age)}/${exp.maxAge}岁</b></span>
+            <span>奇珍：<b>${exp.lootValueYi.toFixed(2)}亿</b></span>
+            <span>宗门：<b>${escHtml(joinedSect ? joinedSect.name : '散修')}</b></span>
+            <span>炼化倒计时：<b>${remHours}h</b></span>
+          </div>
+        </section>
+
+        ${tribHtml}
+        ${settledHtml}
+      </div>
+
+      <div class="exp-col-right">
+        <!-- 中部三切正文卷轴 -->
+        <section class="story-scroll exp-scroll-box">
+          <div class="mini-tabs">
+            <button type="button" class="tab ${st.explorerTab === 'log' ? 'is-active' : ''}" data-exp-tab="log">历练实录</button>
+            <button type="button" class="tab ${st.explorerTab === 'locals' ? 'is-active' : ''}" data-exp-tab="locals">宗门活人(${reg.localNpcs.length})</button>
+            <button type="button" class="tab ${st.explorerTab === 'map' ? 'is-active' : ''}" data-exp-tab="map">山河黑市</button>
+          </div>
+          <div class="exp-scroll-inner">${tabBodyHtml}</div>
+        </section>
+
+        ${actionDockHtml}
       </div>
     </div>
   `;
 
-  container.innerHTML = `
-    <div class="stage-grid">
-      <div class="stage-left">
-        ${ctxHtml}
-        ${boardHtml}
-        ${stripHtml}
-      </div>
-      <div class="stage-right">
-        ${dockHtml}
-      </div>
-    </div>
-  `;
-
-  // 绑定事件
-  container.querySelectorAll('[data-open-drawer]').forEach((el) => {
-    el.addEventListener('click', () => openDrawer(el.getAttribute('data-open-drawer'), { worldId: world.id, explorerId: exp.id }));
-  });
-
-  container.querySelector('#btn-back-starmap')?.addEventListener('click', () => {
-    st.explorer.activeWorldId = null;
-    st.explorer.playerId = null;
-    st.explorer.selectedCell = null;
-    notify(false);
-  });
-
-  container.querySelector('#btn-leave-run')?.addEventListener('click', () => {
-    st.explorer.activeWorldId = null;
-    st.explorer.playerId = null;
-    st.explorer.selectedCell = null;
-    notify();
-  });
-
-  container.querySelector('#btn-open-exp-settle')?.addEventListener('click', () => {
-    openDrawer('settlement', { mode: 'explorer_done', world, exp });
-  });
-
-  container.querySelector('#btn-toggle-scout')?.addEventListener('click', () => {
-    st.explorer.scoutMode = !st.explorer.scoutMode;
-    showToast(st.explorer.scoutMode ? '已开启探识模式：点击相邻黑雾格消耗 1 精探识虚实！' : '已切回踏入模式：点击相邻黑雾格直接翻雾！');
-    notify(false);
-  });
-
-  // 劫云拆招
-  container.querySelectorAll('[data-trib-choice]').forEach((btn) => {
+  // 绑定三切页签
+  stage.querySelectorAll('[data-exp-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const choice = btn.getAttribute('data-trib-choice');
-      const res = resolveBoardTribulation(world, creator, exp.id, choice);
-      if (!res.ok) {
-        showToast(res.reason);
-        return;
-      }
-      st.explorer.lastLog = res.message;
-      showToast(res.message);
-      if (exp.status === 'dead') {
-        openDrawer('settlement', { mode: 'explorer_done', world, exp });
+      st.explorerTab = btn.getAttribute('data-exp-tab');
+      notify();
+    });
+  });
+
+  // 预警雷劫应对
+  stage.querySelectorAll('[data-trib]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const resp = btn.getAttribute('data-trib');
+      const r = resolveInvaderTribulation(world, ownerCreator, exp.id, resp);
+      if (!r.ok) showToast(r.reason, 'warn');
+      else showToast(r.wasFake ? (r.bonus ? '看穿假劫云，战力 +7%！' : '竟是假劫云！') : '已接下紫霄真天雷！', r.wasFake ? 'gold' : 'info');
+      notify();
+    });
+  });
+
+  // 悟透暗律反利用
+  stage.querySelectorAll('[data-break-law]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const lid = btn.getAttribute('data-break-law');
+      const r = breakDarkLaw(world, exp.id, lid);
+      if (r.ok) showToast(`已悟透破律绝招「${r.counterName}」！`, 'gold');
+      else showToast(r.reason || '反制失败', 'warn');
+      notify();
+    });
+  });
+
+  // 宗门拜入 / 活人展开 / 请教套话 / 手打弈道盘斩杀
+  stage.querySelectorAll('[data-join-sect]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const r = interactSectOrNpc(world, ownerCreator, exp.id, { subAction: 'join_sect', sectId: btn.getAttribute('data-join-sect') });
+      if (!r.ok) showToast(r.reason, 'warn');
+      else {
+        st.explorerTab = 'log';
+        showToast(`已拜入「${r.sect.name}」！`, 'ok');
       }
       notify();
     });
   });
 
-  // 4×4 迷雾格点击
-  container.querySelectorAll('[data-fog-cell]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const [r, c] = btn.getAttribute('data-fog-cell').split(',').map(Number);
-      const cell = view.gridView[r][c];
-      st.explorer.selectedCell = [r, c];
-
-      if (exp.status !== 'active' || exp.pendingTribulation) {
-        notify(false);
-        return;
-      }
-
-      if (cell.fog) {
-        const firstStep = exp.explored.length === 0;
-        const reachable = firstStep
-          ? isEdgeCoord(r, c)
-          : getNeighbors(r, c).some((nb) => exp.explored.includes(coordKey(nb.r, nb.c)));
-
-        if (!reachable) {
-          if (cell.hasBoneLantern) {
-            st.explorer.lastLog = `🕯 远观白骨残灯：「${cell.boneLanternText}」`;
-          } else {
-            showToast(firstStep ? '首次降生请点亮边的 12 个外圈边缘格！' : '只能踏入或探识与已探索格上下左右相邻的黑雾格！');
-          }
-          notify(false);
-          return;
-        }
-
-        // 探识模式 vs 直接踏入翻雾（1 步 1 爽！）
-        if (st.explorer.scoutMode && !firstStep) {
-          const sr = scoutBoardTile(world, exp.id, r, c);
-          st.explorer.scoutMode = false;
-          if (!sr.ok) {
-            showToast(sr.reason);
-            notify(false);
-            return;
-          }
-          st.explorer.lastLog = sr.message;
-          showToast(sr.message);
-          notify();
-          return;
-        }
-
-        const stepRes = stepBoardTile(world, creator, exp.id, r, c);
-        if (!stepRes.ok) {
-          showToast(stepRes.reason);
-          notify(false);
-          return;
-        }
-        st.explorer.lastLog = (stepRes.events || []).join(' ') || `已踏入【${stepRes.tile.displayName}】`;
-        if (stepRes.events?.[0]) showToast(stepRes.events[0], 2800);
-        if (exp.status === 'dead') {
-          openDrawer('settlement', { mode: 'explorer_done', world, exp });
-        }
-        notify();
-        return;
-      }
-
-      // 点已探索格：自由 0 精力移步并选中它展示格内操作！
-      stepBoardTile(world, creator, exp.id, r, c);
-      notify(false);
+  stage.querySelectorAll('[data-toggle-npc]').forEach((head) => {
+    head.addEventListener('click', () => {
+      const nid = head.getAttribute('data-toggle-npc');
+      st.expandedNpcId = st.expandedNpcId === nid ? null : nid;
+      notify();
     });
   });
 
-  // 格内上下文大动作
-  container.querySelectorAll('[data-exp-act]').forEach((btn) => {
+  stage.querySelectorAll('[data-talk-npc]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const act = btn.getAttribute('data-exp-act');
-      const coordRaw = btn.getAttribute('data-coord');
-      const [r, c] = coordRaw ? coordRaw.split(',').map(Number) : (view.pos || [0, 0]);
-
-      if (act === 'counterplay' || act === 'jump-counterplay') {
-        const cpId = btn.getAttribute('data-cp-id');
-        stepBoardTile(world, creator, exp.id, r, c);
-        const res = triggerTileCounterplay(world, creator, exp.id, r, c, cpId);
-        if (!res.ok) {
-          showToast(res.reason);
-          return;
-        }
-        st.explorer.selectedCell = [r, c];
-        st.explorer.lastLog = res.message;
-        showToast(res.message, 3200);
-        notify();
-        return;
+      const r = interactSectOrNpc(world, ownerCreator, exp.id, { subAction: 'talk_npc', npcId: btn.getAttribute('data-talk-npc') });
+      if (!r.ok) showToast(r.reason, 'warn');
+      else {
+        st.explorerTab = 'log';
+        showToast(r.revealedLaw ? '从活人口中套出惊天暗律秘辛！' : '请教一番，获益匪浅！', r.revealedLaw ? 'gold' : 'info');
       }
-
-      if (act === 'treasure-take' || act === 'treasure-refuse') {
-        const res = interactTreasureTile(world, exp.id, r, c, act === 'treasure-take' ? 'take' : 'refuse');
-        if (!res.ok) {
-          showToast(res.reason);
-          return;
-        }
-        st.explorer.lastLog = res.message;
-        showToast(res.message);
-        notify();
-        return;
-      }
-
-      if (act === 'scout-coord') {
-        const res = scoutBoardTile(world, exp.id, r, c);
-        if (!res.ok) {
-          showToast(res.reason);
-          return;
-        }
-        st.explorer.lastLog = res.message;
-        showToast(res.message);
-        notify();
-        return;
-      }
-
-      if (act === 'post-intel') {
-        const res = postCoordIntel(world, exp.id, r, c);
-        if (!res.ok) {
-          showToast(res.reason);
-          return;
-        }
-        showToast(`已将「${res.listing.label}」挂上黑市（标价 ${fmtYi(res.listing.priceYi)}）！`);
-        notify();
-        return;
-      }
-
-      if (act === 'retreat') {
-        stepBoardTile(world, creator, exp.id, r, c);
-        const res = retreatFromBoard(world, creator, exp.id);
-        if (!res.ok) {
-          showToast(res.reason);
-          return;
-        }
-        openDrawer('settlement', { mode: 'explorer_done', world, exp, retreatRes: res });
-        notify();
-        return;
-      }
-
-      if (act === 'fight-guardian') {
-        stepBoardTile(world, creator, exp.id, r, c);
-        const res = fightTileGuardian(world, creator, exp.id, r, c, { interactive: true });
-        if (!res.ok) {
-          showToast(res.reason);
-          return;
-        }
-        const tile = world.tiles[r][c];
-        openYidaoModal({
-          title: `拔除老祖 · ${tile.displayName}`,
-          session: res.session,
-          onFinish: (fightRes) => {
-            const out = res.finalize(fightRes);
-            if (out.won) {
-              st.explorer.lastLog = `斩杀【${tile.displayName}】！${out.brokeChain ? '护核锁链应声断裂！' : '战力大涨！'}`;
-              showToast(st.explorer.lastLog);
-            } else {
-              st.explorer.lastLog = `力战【${tile.displayName}】不敌陨落，点亮一盏白骨残灯！`;
-              openDrawer('settlement', { mode: 'explorer_done', world, exp });
-            }
-            notify();
-          },
-        });
-        return;
-      }
-
-      if (act === 'attack-core') {
-        const res = attackBoardCore(world, creator, exp.id, { interactive: true });
-        if (!res.ok) {
-          showToast(res.reason);
-          return;
-        }
-        openYidaoModal({
-          title: `界心决战 · ${world.name}`,
-          session: res.session,
-          onFinish: (fightRes) => {
-            const out = res.finalize(fightRes);
-            if (out.won) {
-              st.explorer.lastLog = `界心崩碎！你成功掠走催熟池 100% 珍贵家当！`;
-            } else {
-              st.explorer.lastLog = `强攻真界心不敌造物主化身，陨落化作白骨灯！`;
-            }
-            openDrawer('settlement', { mode: 'explorer_done', world, exp });
-            notify();
-          },
-        });
-      }
+      notify();
     });
+  });
+
+  stage.querySelectorAll('[data-fight-npc]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const r = interactSectOrNpc(world, ownerCreator, exp.id, {
+        subAction: 'fight_npc',
+        npcId: btn.getAttribute('data-fight-npc'),
+        interactive: true,
+      });
+      if (!r.ok) {
+        showToast(r.reason, 'warn');
+        return;
+      }
+      openYidaoBattleModal({
+        session: r.interactiveSession,
+        title: `斗法 · 挑战${r.npc.name}`,
+        subtitle: `${exp.realmName} 战 ${r.npc.realmName}${r.npc.isPeakElder ? '（本界巅峰老祖）' : ''}`,
+        onComplete: (fightRes) => {
+          const fin = r.finalize(fightRes);
+          st.explorerTab = 'log';
+          if (fin.won) showToast(`斩杀「${r.npc.name}」，夺宝 ${fin.lootYi} 亿！`, 'gold');
+          else showToast(`不敌「${r.npc.name}」，分神陨落！`, 'danger');
+          notify();
+        },
+      });
+    });
+  });
+
+  // 地图迁徙
+  stage.querySelectorAll('[data-exp-map-region]').forEach((node) => {
+    node.addEventListener('click', () => {
+      if (!isActive) return;
+      const tid = node.getAttribute('data-exp-map-region');
+      if (tid === reg.id) return;
+      const r = travelRegion(world, ownerCreator, exp.id, tid);
+      if (!r.ok) {
+        showToast(r.reason, 'warn');
+        return;
+      }
+      st.explorerTab = 'log';
+      showToast(`已御风迁徙至【${view.mapRegions.find((x) => x.id === tid)?.name || tid}】！`, 'ok');
+      notify();
+    });
+  });
+
+  // 情报黑市挂卖与购买
+  stage.querySelectorAll('[data-post-intel]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const r = postWorldIntel(world, exp.id, btn.getAttribute('data-post-intel'));
+      if (!r.ok) showToast(r.reason, 'warn');
+      else showToast(`情报已挂上黑市（定价 ${r.listing.priceYi} 亿）！`, 'ok');
+      notify();
+    });
+  });
+
+  stage.querySelectorAll('[data-buy-intel]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const r = buyWorldIntel(world, exp.id, btn.getAttribute('data-buy-intel'));
+      if (!r.ok) showToast(r.reason, 'warn');
+      else showToast(`购得黑市秘辛「${r.listing.label}」！`, 'gold');
+      notify();
+    });
+  });
+
+  // 底部 2×3 核心行动按钮
+  stage.querySelector('#btn-exp-cultivate')?.addEventListener('click', () => {
+    const r = cultivate(world, ownerCreator, exp.id);
+    if (!r.ok) showToast(r.reason, 'warn');
+    else {
+      st.explorerTab = 'log';
+      if (r.brokeCount > 0) showToast(`破境成功！晋升【${exp.realmName}】！`, 'gold');
+    }
+    notify();
+  });
+
+  stage.querySelector('#btn-exp-roam')?.addEventListener('click', () => {
+    const r = roamAndInvestigate(world, ownerCreator, exp.id, { takeTreasure: true });
+    if (!r.ok) showToast(r.reason, 'warn');
+    else {
+      st.explorerTab = 'log';
+      if (r.lootedYi > 0) showToast(`游历寻得奇珍，折值 +${r.lootedYi} 亿！`, 'gold');
+    }
+    notify();
+  });
+
+  stage.querySelector('#btn-exp-pill')?.addEventListener('click', () => {
+    const r = takePill(world, ownerCreator, exp.id);
+    if (!r.ok) showToast(r.reason, 'warn');
+    else {
+      st.explorerTab = 'log';
+      if (r.poisoned) showToast('不好！误触【逆丹毒】，灵丹竟化黑火反噬！', 'danger');
+      else showToast(`调息恢复 ${Math.round((r.healedPct || 0) * 100)}% 气血！`, 'ok');
+    }
+    notify();
+  });
+
+  stage.querySelector('#btn-exp-locals')?.addEventListener('click', () => {
+    st.explorerTab = 'locals';
+    notify();
+  });
+
+  stage.querySelector('#btn-exp-travel')?.addEventListener('click', () => {
+    st.explorerTab = 'map';
+    notify();
+  });
+
+  stage.querySelector('#btn-exp-assault')?.addEventListener('click', () => {
+    const r = assaultWorldCore(world, ownerCreator, exp.id, { interactive: true });
+    if (!r.ok) {
+      showToast(r.reason || '强攻失败', 'warn');
+      notify();
+      return;
+    }
+    openYidaoBattleModal({
+      session: r.interactiveSession,
+      title: '终局决战 · 直捣世界本源核心',
+      subtitle: `胜则 100% 掠走 ${view.prizePoolValueYi.toFixed(1)} 亿催熟池全部家当！`,
+      onComplete: (fightRes) => {
+        const fin = r.finalize(fightRes);
+        st.explorerTab = 'log';
+        if (fin.won) showToast('破核灭界！100% 掠走催熟池全部家当！', 'gold');
+        else showToast('力竭败于天道化身，分神陨落！', 'danger');
+        notify();
+      },
+    });
+  });
+
+  const doRetreat = () => {
+    const r = retreatFromWorld(world, ownerCreator, exp.id);
+    if (!r.ok) showToast(r.reason, 'warn');
+    else showToast(`安全抽身离界，净盈亏 ${r.netProfitYi >= 0 ? '+' : ''}${r.netProfitYi} 亿！`, 'ok');
+    notify();
+  };
+  stage.querySelector('#btn-exp-retreat')?.addEventListener('click', doRetreat);
+  stage.querySelector('#btn-hud-retreat')?.addEventListener('click', doRetreat);
+
+  stage.querySelector('#btn-back-starmap')?.addEventListener('click', () => {
+    if (!isOwnWorld && (world.phase === 'plundered' || world.phase === 'extracted')) {
+      refreshForeignWorld(world.id);
+    }
+    st.activeExplorerRun = null;
+    notify();
   });
 }
 
-export function renderExplorerView(container) {
+export function renderExplorerView(stage) {
   const st = getState();
-  if (st.explorer.activeWorldId && st.explorer.playerId) {
-    const entry = findWorldEntryById(st.explorer.activeWorldId);
-    const exp = entry?.world.explorers.find((e) => e.id === st.explorer.playerId);
-    if (entry && exp) {
-      renderFogRunView(container, entry, exp);
-      return;
-    }
-    st.explorer.activeWorldId = null;
-    st.explorer.playerId = null;
-  }
-  renderStarmapView(container);
+  if (st.activeExplorerRun) renderActiveInvader(stage);
+  else renderStarMap(stage);
 }

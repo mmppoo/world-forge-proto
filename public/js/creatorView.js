@@ -1,793 +1,573 @@
 /**
- * 造物主单屏双态视图（public/js/creatorView.js）
- * - 摆盘态：严格一屏（ctx条 + 4×4沙盘 + 上下文操作带 + 底部手牌卡与一键神局/封门开界）
- * - 守界态：严格一屏（三段进度ctx条 + 4×4上帝视角沙盘 + 锁敌施法操作带 + 播报条与3主控钮）
+ * 【造物主 · 修仙世界演化模拟器】主界面（public/js/creatorView.js）
+ *
+ * 两大清爽状态：
+ * 1. 创世卷轴（未开界）：1 屏看清赐名、4 档封门时长、5 档投入、4 基础生态、6 逆天暗法则（0仙晶+严控上限）、6 域藏核与 4 招打法
+ * 2. 活世界演化主屏（已开界）：时钟权柄条 + 水墨山河六域势图 + 选中疆域上帝之手 + 紧凑固定高度三签卷轴 + 底栏演进/炼界萃取控制
  */
 
 import {
-  BOARD_CARDS,
-  BOARD_CARD_BY_ID,
-  BOARD_PRESETS,
-  BOARD_PRESET_IDS,
-  WORLD_TIER_BY_ID,
-  INVEST_TIER_BY_ID,
-  coordKey,
-  getBoardCardCost,
-} from '../../src/engine/boardData.js';
+  WORLD_TIERS,
+  INVEST_TIERS,
+  WORLD_ECOLOGIES,
+  WORLD_DARK_LAWS,
+  REGIONS,
+  REGION_BY_ID,
+  TIER_SIM_SCHEDULE,
+  CULTIVATION_REALMS,
+  COMBAT_STYLE_BY_ID,
+  RESOURCE_META,
+  getDarkLawCost,
+  getEcologyCost,
+} from '../../src/engine/worldConfig.js';
 import {
-  placeBoardCard,
-  removeBoardCard,
-  moveBoardCard,
-  applyBoardPreset,
-  evaluateBoard,
-  createBoardWorld,
-  advanceBoardClock,
-  enterBoardWorld,
-  creatorGridIntervene,
-  extractBoardWorld,
-  getCoreDefenseStatus,
-} from '../../src/engine/boardSim.js';
+  formatBundleSummary,
+  canAfford,
+} from '../../src/engine/laws.js';
 import {
-  BOARD_EXPLORER_ARCHETYPE_IDS,
-  buildBoardBotConfig,
-  runBoardBotTurn,
-} from '../../src/engine/boardBots.js';
-import { bundleValueYi, COMBAT_STYLE_BY_ID } from '../../src/engine/laws.js';
-import { buildFighterSpec, createRng, createYidaoSession } from '../../src/engine/yidaoKernel.js';
+  getCreatorWorldView,
+  creatorGodAction,
+  killExplorerInWorld,
+} from '../../src/engine/worldSimCore.js';
 import {
   getState,
   notify,
+  updateDraft,
+  toggleDraftDarkLaw,
+  randomizeWorldName,
+  getDraftPreview,
+  launchCreatorWorld,
+  stepCreatorClock,
+  fastForwardToOpen,
+  triggerManualExtract,
+  spawnWaveOfBots,
+  stepCreatorBotsAction,
+  startNewCreatorCycle,
   openDrawer,
   showToast,
-  fmtYi,
-  fmtYears,
+  fmtYearShort,
+  escHtml,
 } from './state.js';
-import { renderCreatorBuildBoard, renderCreatorLiveBoard } from './boardRender.js';
-import { openYidaoModal } from './yidaoModal.js';
+import { renderCreatorMapSvg } from './mapSvg.js';
+import { openYidaoBattleModal } from './yidaoModal.js';
 
-function esc(s) {
-  return String(s ?? '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;');
+function shortRareCost(costBundle) {
+  const keys = ['reincarnation', 'world_origin', 'qihun', 'hai_mat'];
+  return keys
+    .filter((k) => (costBundle[k] || 0) > 0)
+    .map((k) => `${RESOURCE_META[k].name}${costBundle[k]}`)
+    .join('·');
 }
 
-function getCardCostTag(card, tierId) {
-  if (card.id === 'world_core') return '必放内格';
-  if (card.category === 'dark_law') {
-    const c = getBoardCardCost(card.id, tierId);
-    return `0晶·${c.reincarnation}轮`;
-  }
-  if (card.id === 'fake_core') return '钓鱼幻阵';
-  const c = getBoardCardCost(card.id, tierId);
-  return `${Math.round(c.xianjing / 1e4)}万仙晶`;
+function shortCommonCost(costBundle) {
+  const parts = [];
+  if (costBundle.xianjing > 0) parts.push(`仙晶${RESOURCE_META.xianjing.fmt(costBundle.xianjing)}`);
+  if (costBundle.xingsha > 0) parts.push(`星砂${RESOURCE_META.xingsha.fmt(costBundle.xingsha)}`);
+  return parts.join('·');
 }
 
-/** 渲染造物主摆盘态 */
-function renderBuildView(container) {
+// =========================================================================
+// 一、创世卷轴（清爽紧凑一屏）
+// =========================================================================
+
+function renderGenesisScroll(stage) {
   const st = getState();
   const d = st.draft;
-  const evalRes = evaluateBoard(d.grid, d.tierId, d.investTierId, d.extraRareBoost);
-  const tier = WORLD_TIER_BY_ID[d.tierId];
-  const inv = INVEST_TIER_BY_ID[d.investTierId];
-  const style = COMBAT_STYLE_BY_ID[d.avatarStyleId] || COMBAT_STYLE_BY_ID.iron_array;
+  const preview = getDraftPreview();
+  const res = preview.resolved;
+  const sched = TIER_SIM_SCHEDULE[d.tierId] || TIER_SIM_SCHEDULE.tier1;
+  const apexRealm = CULTIVATION_REALMS[sched.apexRealmIdx]?.name || '化神后期';
+  const eco = WORLD_ECOLOGIES.find((e) => e.id === d.ecologyId) || WORLD_ECOLOGIES[0];
+  const yieldMult = Number((res.yieldMult + (eco.yieldBonus || 0)).toFixed(2));
+  const affordable = canAfford(st.creator.assets, preview.totalCost);
+  const avatarStyle = COMBAT_STYLE_BY_ID[d.avatarStyleId] || COMBAT_STYLE_BY_ID.iron_array;
+  const lawCap = res.allowedDarkLaws;
+  const lawCount = d.darkLaws.length;
 
-  // 顶部上下文条
-  const ctxHtml = `
-    <div class="ctx-bar">
-      <div class="ctx-group">
-        <button type="button" class="ctx-chip clickable" data-open-drawer="worldConfig" id="btn-world-config">
-          ${esc(tier.shortName.slice(0, 2))} ${tier.sealHours}h+${tier.openHours}h · ${esc(inv.name.split(' ')[0])} ▾
-        </button>
-        <button type="button" class="ctx-chip clickable" data-open-drawer="avatarConfig" data-drawer-target="creator" id="btn-avatar-config">
-          ${esc(style.name.slice(0, 4))} 4招 ▾
-        </button>
-      </div>
-      <span class="ctx-chip gold" title="已激活连锁与预期催熟倍率">
-        连锁 ${evalRes.counts.synergies} · ${evalRes.preview.effectiveYieldMult.toFixed(2)}x
-      </span>
-    </div>
-  `;
-
-  // 4×4 沙盘
-  const boardHtml = renderCreatorBuildBoard({
-    grid: d.grid,
-    evalRes,
-    selectedCell: d.selectedCell,
-    moveSource: d.moveSource,
-  });
-
-  // 上下文操作带
-  let stripClass = 'action-strip';
-  let descHtml = '';
-  let btnsHtml = '';
-
-  if (d.lastSynergyFlash) {
-    stripClass += ' syn-flash';
-    descHtml = `★ <b>连锁异变：${esc(d.lastSynergyFlash.name)}</b> — ${esc(d.lastSynergyFlash.desc)}`;
-  } else if (d.moveSource) {
-    const [mr, mc] = d.moveSource;
-    const mcId = d.grid[mr][mc];
-    descHtml = `换位中：请点击目标格，将<b>${esc(BOARD_CARD_BY_ID[mcId]?.name || '')}</b>移至新位。`;
-    btnsHtml = `<button type="button" class="act-btn" data-build-act="cancel-move">取消换位</button>`;
-  } else if (d.selectedCell) {
-    const [sr, sc] = d.selectedCell;
-    const cid = d.grid[sr][sc];
-    const card = cid ? BOARD_CARD_BY_ID[cid] : null;
-    const meta = evalRes.tileMeta[sr][sc];
-    if (card) {
-      const synTxt = meta.mutatedTitle ? `【${meta.mutatedTitle}】` : `【${card.name}】`;
-      descHtml = `<b>${esc(synTxt)}</b> ${esc(card.desc)}`;
-      btnsHtml = `
-        <button type="button" class="act-btn cyan" data-build-act="start-move">换位</button>
-        <button type="button" class="act-btn danger" data-build-act="remove-cell">撤回</button>
-        ${d.selectedCardId && d.selectedCardId !== cid ? `<button type="button" class="act-btn primary" data-build-act="place-selected">替换为「${esc(BOARD_CARD_BY_ID[d.selectedCardId]?.shortName)}」</button>` : ''}
-      `;
-    } else {
-      const hand = d.selectedCardId ? BOARD_CARD_BY_ID[d.selectedCardId] : null;
-      descHtml = hand
-        ? `空灵脉 (${sr + 1},${sc + 1})：再点可落子<b>「${esc(hand.name)}」</b>（${esc(getCardCostTag(hand, d.tierId))}）。`
-        : `空灵脉 (${sr + 1},${sc + 1})：先在下方选一张手牌再点此格落子。`;
-      if (hand) {
-        btnsHtml = `<button type="button" class="act-btn primary" data-build-act="place-selected">落子「${esc(hand.shortName)}」</button>`;
-      }
-    }
-  } else if (!evalRes.valid) {
-    descHtml = `<span style="color:var(--crimson)">⚠ ${esc(evalRes.errors[0])}</span>`;
-  } else {
-    const hand = d.selectedCardId ? BOARD_CARD_BY_ID[d.selectedCardId] : null;
-    descHtml = hand
-      ? `已选手牌<b>「${esc(hand.name)}」</b>：点击沙盘空格落子，或点已有格换位/撤回。`
-      : `已激活 <b>${evalRes.counts.synergies}</b> 处相邻化学连锁，预计总耗 <b>${fmtYi(evalRes.costs.totalSpentValueYi)}</b>。`;
-  }
-
-  const stripHtml = `
-    <div class="${stripClass}">
-      <div class="action-desc"><div class="action-desc-text">${descHtml}</div></div>
-      ${btnsHtml ? `<div class="action-btns">${btnsHtml}</div>` : ''}
-    </div>
-  `;
-
-  // 手牌过滤
-  const deckCards = BOARD_CARDS.filter((c) => c.category === d.deckTab);
-  const placedUnique = new Set();
-  for (const row of d.grid) {
-    for (const id of row) if (id) placedUnique.add(id);
-  }
-
-  const cardsHtml = deckCards.map((card) => {
-    const isSel = d.selectedCardId === card.id;
-    const isUniquePlaced = (card.category === 'dark_law' || card.maxCount === 1) && placedUnique.has(card.id);
-    const catCls = card.category === 'dark_law'
-      ? 'hc-cat-dark_law'
-      : card.category === 'core'
-        ? 'hc-cat-core'
-        : card.isGuardianSect
-          ? 'hc-cat-guardian'
-          : 'hc-cat-infra';
-    return `
-      <button type="button" class="hand-card ${catCls} ${isSel ? 'selected' : ''} ${isUniquePlaced ? 'placed' : ''}" data-pick-card="${card.id}">
-        <div class="hc-icon">${card.icon}</div>
-        <div class="hc-info">
-          <div class="hc-name">${esc(card.shortName)}</div>
-          <div class="hc-cost">${isUniquePlaced ? '已在盘' : esc(getCardCostTag(card, d.tierId).slice(0, 6))}</div>
-        </div>
-      </button>
-    `;
-  }).join('');
-
-  const curPreset = BOARD_PRESETS[BOARD_PRESET_IDS[d.presetIdx % BOARD_PRESET_IDS.length]];
-
-  // 桌面端右侧实时连锁清单
-  const synListHtml = evalRes.synergies.length > 0
-    ? evalRes.synergies.map((s) => `
-        <div class="mini-list-item">
-          <div>
-            <b style="color:var(--gold)">★ ${esc(s.name)}</b>
-            <div style="font-size:11px;color:var(--text-sub)">${esc(s.desc.slice(0, 34))}</div>
+  stage.innerHTML = `
+    <div class="creator-genesis">
+      <div class="genesis-col-left">
+        <!-- ① 赐名 + 封门时长 + 投入厚薄 -->
+        <section class="px-panel gen-block">
+          <div class="gen-name-row">
+            <label class="gen-lbl" for="world-name-input">世界赐名</label>
+            <input id="world-name-input" type="text" maxlength="10" value="${escHtml(d.name)}" placeholder="输入世界名" />
+            <button type="button" class="mini" id="btn-rand-name">随机</button>
           </div>
-          <span class="ctx-chip">${s.kind === 'guard_chain' ? '护核' : s.kind === 'positive' ? '正向' : '异变'}</span>
-        </div>
-      `).join('')
-    : `<div class="mini-list-item" style="color:var(--text-muted)">将相邻牌配对（如 丹宗+逆丹毒、剑冢+雷池、宗门+真界心）立刻亮起化学连锁！</div>`;
 
-  const dockHtml = `
-    <div class="dock-panel">
-      <div class="deck-tabs-row">
-        <div class="deck-tabs">
-          <button type="button" class="deck-tab ${d.deckTab === 'infra' ? 'active' : ''}" data-deck-tab="infra">基建(仙晶)</button>
-          <button type="button" class="deck-tab ${d.deckTab === 'dark_law' ? 'active' : ''}" data-deck-tab="dark_law">暗法则(0仙晶)</button>
-          <button type="button" class="deck-tab ${d.deckTab === 'core' ? 'active' : ''}" data-deck-tab="core">核心双子</button>
-        </div>
-        <div class="deck-meta">暗律 <b>${evalRes.counts.darkLaws}/${evalRes.tierInvest.allowedDarkLaws}</b> · <b>${fmtYi(evalRes.costs.totalSpentValueYi)}</b></div>
+          <div class="gen-subhead">
+            <span>封门演化时长</span>
+            <small>封门越久 → 演年越长、老祖越狠、收益越高</small>
+          </div>
+          <div class="chip-grid cols-4">
+            ${WORLD_TIERS.map((t) => {
+              const s = TIER_SIM_SCHEDULE[t.id];
+              const active = d.tierId === t.id;
+              return `
+                <button type="button" class="pick-chip ${active ? 'is-active' : ''}" data-pick-tier="${t.id}">
+                  <b>${escHtml(t.shortName.replace('小界', '').replace('中界', '').replace('大界', '').replace('原界', ''))}</b>
+                  <small>${t.sealHours}封+${t.openHours}开</small>
+                </button>
+              `;
+            }).join('')}
+          </div>
+
+          <div class="gen-subhead">
+            <span>催熟池投入厚薄</span>
+            <small>暗律槽上限 ${lawCap} · 初始权柄 ${res.initAuthority}</small>
+          </div>
+          <div class="chip-grid cols-5">
+            ${INVEST_TIERS.map((iv) => `
+              <button type="button" class="pick-chip ${d.investTierId === iv.id ? 'is-active' : ''}" data-pick-invest="${iv.id}">
+                <b>${escHtml(iv.name.split(' ')[0])}</b>
+                <small>${Math.round(iv.ratio * 100)}%</small>
+              </button>
+            `).join('')}
+          </div>
+
+          <div class="gen-live-summary">
+            封门 ${res.tier.sealHours}h 演 <b>${(sched.targetYears / 10000).toFixed(1)}万仙年</b> → 本土老祖可至<b>【${escHtml(apexRealm)}】</b>｜萃取 <b>${yieldMult.toFixed(2)}x</b>｜准入<b>【${escHtml(res.realmCapLabel)}】</b>
+          </div>
+        </section>
+
+        <!-- ② 基础生态 -->
+        <section class="px-panel gen-block">
+          <div class="gen-subhead">
+            <span>择世界基础生态</span>
+            <small class="tag-common">纯耗大宗库存 · 0 稀缺</small>
+          </div>
+          <div class="eco-grid">
+            ${WORLD_ECOLOGIES.map((e) => {
+              const eCost = getEcologyCost(e.id, d.tierId);
+              const active = d.ecologyId === e.id;
+              return `
+                <button type="button" class="eco-card ${active ? 'is-active' : ''}" data-pick-eco="${e.id}">
+                  <div class="eco-top">
+                    <b>${escHtml(e.name)}</b>
+                    <small>${escHtml(shortCommonCost(eCost))}</small>
+                  </div>
+                  <p>${escHtml(e.tagline)}</p>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </section>
       </div>
 
-      <div class="card-rail">${cardsHtml}</div>
+      <div class="genesis-col-right">
+        <!-- ③ 逆天物理暗法则（0仙晶 · 硬拦截上限） -->
+        <section class="px-panel gen-block">
+          <div class="gen-subhead">
+            <span>铭刻逆天物理暗法则 <em class="cap-badge">已刻 ${lawCount}/${lawCap}</em></span>
+            <small class="tag-rare">0 仙晶 · 纯耗稀缺硬通货！</small>
+          </div>
+          <div class="law-grid">
+            ${WORLD_DARK_LAWS.map((lw) => {
+              const checked = d.darkLaws.includes(lw.id);
+              const locked = !checked && lawCount >= lawCap;
+              const lCost = getDarkLawCost(lw.id, d.tierId);
+              return `
+                <button type="button"
+                  class="law-card ${checked ? 'is-active' : ''} ${locked ? 'is-locked' : ''}"
+                  data-toggle-law="${lw.id}"
+                  ${locked ? 'aria-disabled="true"' : ''}>
+                  <div class="law-top">
+                    <b>${checked ? '✓ ' : ''}${escHtml(lw.name)}</b>
+                    <small>${escHtml(shortRareCost(lCost))}</small>
+                  </div>
+                  <p>${escHtml(lw.shortDesc)}</p>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </section>
 
-      <div class="desktop-only">
-        <div class="side-section-title">
-          <span>已激活相邻化学连锁（${evalRes.counts.synergies}）</span>
-          <span style="font-size:11px;color:var(--text-sub)">老祖终局：${esc(evalRes.preview.finalRealmLabel)} · 准入 ${esc(evalRes.preview.realmCapLabel)}</span>
-        </div>
-        <div class="side-scroll">${synListHtml}</div>
-      </div>
+        <!-- ④ 暗藏界心 + 化身打法 + 开天大印 -->
+        <section class="px-panel gen-block">
+          <div class="gen-subhead">
+            <span>暗藏世界本源核心（6 域选 1）</span>
+            <small>藏于何域仅造物主可见</small>
+          </div>
+          <div class="chip-grid cols-3">
+            ${REGIONS.map((r) => `
+              <button type="button" class="pick-chip ${d.coreRegionId === r.id ? 'is-active' : ''}" data-pick-core="${r.id}">
+                <b>${escHtml(r.name)}</b>
+                <small>灵气${r.baseAura}</small>
+              </button>
+            `).join('')}
+          </div>
 
-      <div class="dock-actions">
-        <button type="button" class="main-btn" id="btn-cycle-preset" title="切换 3 套一键神局">
-          一键神局 · ${esc(curPreset.name.slice(0, 4))}
-        </button>
-        <button type="button" class="main-btn gold" id="btn-open-world" ${evalRes.valid ? '' : 'disabled'}>
-          封门开界
-        </button>
+          <div class="gen-avatar-row">
+            <button type="button" class="mini full-w avatar-trigger" id="btn-config-avatar">
+              <span>化身 4 招打法 · <b>${escHtml(avatarStyle.name)}</b></span>
+              <em>调整流派与藏招 ▾</em>
+            </button>
+          </div>
+
+          <div class="gen-cta-bar">
+            <div class="gen-cost-line">
+              <span>总耗约 <b>${preview.totalCostValueYi.toFixed(1)} 亿</b>（催熟池 ${preview.prizePoolValueYi.toFixed(1)} 亿）</span>
+              ${!affordable ? '<em class="warn-txt">家底不足，请调低投入或减暗法则</em>' : ''}
+            </div>
+            <button type="button" class="btn btn-primary full-w" id="btn-open-world" ${affordable ? '' : 'disabled'}>
+              开天辟地 · 启动演化
+            </button>
+          </div>
+        </section>
       </div>
     </div>
   `;
 
-  container.innerHTML = `
-    <div class="stage-grid">
-      <div class="stage-left">
-        ${ctxHtml}
-        ${boardHtml}
-        ${stripHtml}
-      </div>
-      <div class="stage-right">
-        ${dockHtml}
-      </div>
-    </div>
-  `;
-
-  // 绑定事件
-  container.querySelectorAll('[data-open-drawer]').forEach((el) => {
-    el.addEventListener('click', () => {
-      openDrawer(el.getAttribute('data-open-drawer'), { target: el.getAttribute('data-drawer-target') || 'creator' });
-    });
+  stage.querySelector('#world-name-input')?.addEventListener('input', (ev) => {
+    st.draft.name = ev.target.value;
   });
-
-  container.querySelectorAll('[data-deck-tab]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      d.deckTab = btn.getAttribute('data-deck-tab');
-      const first = BOARD_CARDS.find((c) => c.category === d.deckTab);
-      if (first) d.selectedCardId = first.id;
-      d.lastSynergyFlash = null;
-      notify(false);
-    });
+  stage.querySelector('#btn-rand-name')?.addEventListener('click', () => randomizeWorldName());
+  stage.querySelectorAll('[data-pick-tier]').forEach((el) => {
+    el.addEventListener('click', () => updateDraft({ tierId: el.getAttribute('data-pick-tier') }));
   });
-
-  container.querySelectorAll('[data-pick-card]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      d.selectedCardId = btn.getAttribute('data-pick-card');
-      d.moveSource = null;
-      d.lastSynergyFlash = null;
-      notify(false);
-    });
+  stage.querySelectorAll('[data-pick-invest]').forEach((el) => {
+    el.addEventListener('click', () => updateDraft({ investTierId: el.getAttribute('data-pick-invest') }));
   });
-
-  container.querySelectorAll('[data-board-cell]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const [r, c] = btn.getAttribute('data-board-cell').split(',').map(Number);
-      d.lastSynergyFlash = null;
-
-      // 若处于换位模式
-      if (d.moveSource) {
-        const [fr, fc] = d.moveSource;
-        if (fr === r && fc === c) {
-          d.moveSource = null;
-          notify(false);
-          return;
-        }
-        const beforeSynIds = new Set(evaluateBoard(d.grid, d.tierId, d.investTierId, d.extraRareBoost).synergies.map((s) => `${s.id}:${s.from}-${s.to}`));
-        const mv = moveBoardCard(d.grid, fr, fc, r, c);
-        if (!mv.ok) {
-          showToast(mv.reason);
-          return;
-        }
-        d.grid = mv.grid;
-        d.moveSource = null;
-        d.selectedCell = [r, c];
-        flashNewSynergy(d, beforeSynIds);
-        notify();
-        return;
-      }
-
-      const existing = d.grid[r][c];
-      // 点空格且手里有牌 → 直接落子！
-      if (!existing && d.selectedCardId) {
-        const beforeSynIds = new Set(evaluateBoard(d.grid, d.tierId, d.investTierId, d.extraRareBoost).synergies.map((s) => `${s.id}:${s.from}-${s.to}`));
-        const res = placeBoardCard(d.grid, r, c, d.selectedCardId);
-        if (!res.ok) {
-          showToast(res.reason);
-          return;
-        }
-        d.grid = res.grid;
-        d.selectedCell = [r, c];
-        flashNewSynergy(d, beforeSynIds);
-        notify();
-        return;
-      }
-
-      // 选中已有格
-      d.selectedCell = [r, c];
-      notify(false);
-    });
+  stage.querySelectorAll('[data-pick-eco]').forEach((el) => {
+    el.addEventListener('click', () => updateDraft({ ecologyId: el.getAttribute('data-pick-eco') }));
   });
-
-  container.querySelector('[data-build-act="start-move"]')?.addEventListener('click', () => {
-    if (d.selectedCell) {
-      d.moveSource = [...d.selectedCell];
-      notify(false);
-    }
+  stage.querySelectorAll('[data-toggle-law]').forEach((el) => {
+    el.addEventListener('click', () => toggleDraftDarkLaw(el.getAttribute('data-toggle-law')));
   });
-
-  container.querySelector('[data-build-act="cancel-move"]')?.addEventListener('click', () => {
-    d.moveSource = null;
-    notify(false);
+  stage.querySelectorAll('[data-pick-core]').forEach((el) => {
+    el.addEventListener('click', () => updateDraft({ coreRegionId: el.getAttribute('data-pick-core') }));
   });
-
-  container.querySelector('[data-build-act="remove-cell"]')?.addEventListener('click', () => {
-    if (!d.selectedCell) return;
-    const [r, c] = d.selectedCell;
-    const res = removeBoardCard(d.grid, r, c);
-    if (res.ok) {
-      d.grid = res.grid;
-      d.selectedCell = null;
-      notify();
-    }
+  stage.querySelector('#btn-config-avatar')?.addEventListener('click', () => {
+    openDrawer('avatar', { target: 'creator' });
   });
-
-  container.querySelector('[data-build-act="place-selected"]')?.addEventListener('click', () => {
-    if (!d.selectedCell || !d.selectedCardId) return;
-    const [r, c] = d.selectedCell;
-    const beforeSynIds = new Set(evaluateBoard(d.grid, d.tierId, d.investTierId, d.extraRareBoost).synergies.map((s) => `${s.id}:${s.from}-${s.to}`));
-    const res = placeBoardCard(d.grid, r, c, d.selectedCardId);
-    if (!res.ok) {
-      showToast(res.reason);
-      return;
-    }
-    d.grid = res.grid;
-    flashNewSynergy(d, beforeSynIds);
-    notify();
-  });
-
-  container.querySelector('#btn-cycle-preset')?.addEventListener('click', () => {
-    d.presetIdx = (d.presetIdx + 1) % BOARD_PRESET_IDS.length;
-    const pid = BOARD_PRESET_IDS[d.presetIdx];
-    const applied = applyBoardPreset(pid, d.tierId);
-    d.presetId = pid;
-    d.investTierId = applied.investId;
-    d.grid = applied.grid;
-    d.selectedCell = null;
-    d.moveSource = null;
-    const ev = evaluateBoard(d.grid, d.tierId, d.investTierId, d.extraRareBoost);
-    d.lastSynergyFlash = ev.synergies[0]
-      ? { name: `套用【${applied.presetName}】`, desc: `已亮起 ${ev.synergies.length} 处相邻连锁！` }
-      : { name: `套用【${applied.presetName}】`, desc: '0 暗法则裸奔聚宝盘，专测高危抄家！' };
-    showToast(`已切换一键神局：${applied.presetName}`);
-    notify();
-  });
-
-  container.querySelector('#btn-open-world')?.addEventListener('click', () => {
-    const seed = `creator-world-${d.worldSeq}-${Date.now().toString(36)}`;
-    const ownNames = ['太初玄天', '鸿蒙剑界', '玉衡道域', '沧澜仙庭', '扶摇古界'];
-    const worldName = ownNames[(d.worldSeq - 1) % ownNames.length];
-    const created = createBoardWorld(st.creator, {
-      tierId: d.tierId,
-      investTierId: d.investTierId,
-      extraRareBoost: d.extraRareBoost,
-      grid: d.grid,
-      avatarStyleId: d.avatarStyleId,
-      avatarSlots: d.avatarSlots,
-      avatarFeintSlot: d.avatarFeintSlot,
-      avatarFeintTell: d.avatarFeintTell,
-      seed,
-      worldName,
-    });
-    if (!created.ok) {
-      showToast(created.reason);
-      return;
-    }
-    d.worldSeq += 1;
-    st.creatorWorld = created.world;
-    st.creatorSelectedCell = [...created.world.coreCoord];
-    showToast(`「${created.world.name}」封门辟界！激活 ${created.world.synergies.length} 处连锁`);
-    notify();
-  });
+  stage.querySelector('#btn-open-world')?.addEventListener('click', () => launchCreatorWorld());
 }
 
-function flashNewSynergy(draft, beforeSet) {
-  const after = evaluateBoard(draft.grid, draft.tierId, draft.investTierId, draft.extraRareBoost);
-  const fresh = after.synergies.find((s) => !beforeSet.has(`${s.id}:${s.from}-${s.to}`));
-  if (fresh) {
-    draft.lastSynergyFlash = { name: fresh.name, desc: fresh.desc };
-    showToast(`★ 连锁异变：${fresh.name}！`);
-  }
+// =========================================================================
+// 二、活世界演化主屏（世界模拟器本体）
+// =========================================================================
+
+function phaseLabel(phase, ready) {
+  if (ready) return { text: '时满可炼', cls: 'is-gold' };
+  if (phase === 'sealing') return { text: '封门发育', cls: 'is-seal' };
+  if (phase === 'open') return { text: '界门洞开', cls: 'is-open' };
+  if (phase === 'rush') return { text: '末劫闭门', cls: 'is-rush' };
+  if (phase === 'extracted') return { text: '炼界圆满', cls: 'is-gold' };
+  if (phase === 'plundered') return { text: '界心失守', cls: 'is-danger' };
+  return { text: phase, cls: '' };
 }
 
-/** 渲染造物主守界态（上帝视角实时看外敌小旗 + 降劫 + 化身截杀 + 炼界萃取） */
-function renderLiveView(container) {
+function renderLiveWorld(stage) {
   const st = getState();
   const world = st.creatorWorld;
-  const pct = Math.min(100, Math.round((world.clockHour / Math.max(1, world.totalHours)) * 100));
-  const phaseLabelMap = {
-    sealed: '封门',
-    open: '洞开',
-    rush: '末劫',
-    extracted: '大成',
-    plundered: '遭劫',
-  };
-  const isEnded = world.phase === 'extracted' || world.phase === 'plundered';
+  const view = getCreatorWorldView(world);
+  const pInfo = phaseLabel(view.phase, st.creatorReadyToExtract);
+  const aliveSects = view.sects.filter((s) => s.alive);
+  const selReg = view.regions.find((r) => r.id === st.creatorSelectedRegionId) || view.regions[0];
+  const isSealing = view.phase === 'sealing';
+  const isOpenOrRush = view.phase === 'open' || view.phase === 'rush';
+  const isEnded = view.phase === 'extracted' || view.phase === 'plundered';
 
-  const ctxHtml = `
-    <div class="ctx-bar">
-      <div class="phase-track">
-        <span class="phase-badge ${world.phase}">${phaseLabelMap[world.phase] || world.phase}</span>
-        <div class="phase-bar-shell"><div class="phase-bar-fill" style="width:${pct}%"></div></div>
-        <span class="phase-meta">${world.clockHour}/${world.totalHours}h · ${fmtYears(world.currentYear)} · 权<b>${world.authorityPoints.toFixed(1)}</b></span>
-      </div>
-      <button type="button" class="ctx-chip clickable" data-open-drawer="chronicle" id="btn-chronicle">界史</button>
-    </div>
-  `;
-
-  const boardHtml = renderCreatorLiveBoard({
-    world,
-    selectedCell: st.creatorSelectedCell,
-  });
-
-  // 查找当前选中格信息与活跃外敌
-  const activeExplorers = world.explorers.filter((e) => e.status === 'active');
-  const fallenExplorers = world.explorers.filter((e) => e.status === 'dead');
-
-  let selCoord = st.creatorSelectedCell;
-  if (!selCoord && activeExplorers.length > 0 && activeExplorers[0].pos) {
-    selCoord = [...activeExplorers[0].pos];
-    st.creatorSelectedCell = selCoord;
+  // 自动校准选中的活跃入侵者（优先选本域内，其次全界首个）
+  const localInvs = selReg.activeInvaders || [];
+  let targetInv = view.activeInvaders.find((e) => e.id === st.creatorSelectedInvaderId)
+    || localInvs[0]
+    || view.activeInvaders[0]
+    || null;
+  if (targetInv && st.creatorSelectedInvaderId !== targetInv.id) {
+    st.creatorSelectedInvaderId = targetInv.id;
   }
 
-  let stripDesc = `「${world.name}」存活外敌 <b>${activeExplorers.length}</b> 名，点亮白骨灯 <b>${fallenExplorers.length}</b> 盏。`;
-  let stripBtns = '';
+  // 本域首选可赐福活修士
+  const regTopNpc = [...(selReg.livingNpcs || [])].sort((a, b) => b.realmIdx - a.realmIdx || b.power - a.power)[0]
+    || view.peakElders[0]
+    || view.livingNpcs[0]
+    || null;
 
-  if (selCoord) {
-    const [sr, sc] = selCoord;
-    const tile = world.tiles[sr][sc];
-    const hereInvaders = activeExplorers.filter((e) => e.pos && e.pos[0] === sr && e.pos[1] === sc);
-
-    if (hereInvaders.length > 0 && !isEnded) {
-      const tgt = hereInvaders[0];
-      const tribCd = tgt.pendingTribulation
-        ? '劫云未落'
-        : tgt.tribCount >= 2
-          ? '已达2劫上限'
-          : (tgt.steps - tgt.lastTribStep < 3 && tgt.tribCount > 0)
-            ? '冷却中'
-            : '';
-      stripDesc = `锁定外敌<b>「${esc(tgt.name)}」</b>（血${Math.round(tgt.hpPct * 100)}%·精${tgt.energy}·于${esc(tile.displayName)}）${hereInvaders.length > 1 ? ` 等${hereInvaders.length}人` : ''}`;
-      stripBtns = `
-        <button type="button" class="act-btn danger" data-live-intervene="trib_real" data-target-id="${tgt.id}" ${tribCd || world.authorityPoints < 1 ? 'disabled' : ''}>降真劫(1.0)</button>
-        <button type="button" class="act-btn" data-live-intervene="trib_fake" data-target-id="${tgt.id}" ${tribCd || world.fakeTribUsed >= 2 || world.authorityPoints < 0.5 ? 'disabled' : ''}>放假劫(0.5)</button>
-        <button type="button" class="act-btn primary" data-live-intervene="avatar_intercept" data-target-id="${tgt.id}" ${world.authorityPoints < 1.4 ? 'disabled' : ''}>化身截杀(1.4)</button>
-      `;
-    } else if (tile.isGuardianSect && !tile.defeated && !isEnded) {
-      stripDesc = `<b>${esc(tile.displayName)}</b>（${esc(tile.realmLabel)} · 战力 ${tile.power.toFixed(2)} · 血 ${Math.round(tile.hpPct * 100)}%）`;
-      if (world.phase === 'open' || world.phase === 'rush') {
-        stripBtns = `
-          <button type="button" class="act-btn jade" data-live-intervene="bless_guardian" data-coord="${sr},${sc}" ${tile.blessedCount >= 2 || world.authorityPoints < 1 ? 'disabled' : ''}>
-            赐法强化(1.0权·${tile.blessedCount}/2)
-          </button>
-        `;
-      }
-    } else if (tile.bones.length > 0) {
-      const lastBone = tile.bones[tile.bones.length - 1];
-      stripDesc = `<b>${esc(tile.displayName)}</b> · 🕯 白骨残灯×${tile.bones.length}：「${esc(lastBone.cause)}」`;
-    } else if (tile.cardId === 'world_core') {
-      const def = getCoreDefenseStatus(world);
-      stripDesc = `<b>真·世界核心</b> · 护核锁链 ${def.activeGuardChains} 条 · 开局护盾 ${Math.round(def.startShieldPct * 100)}% · 催熟池 <b>${fmtYi(world.prizePoolValueYi)}</b>`;
-    } else {
-      stripDesc = `<b>${esc(tile.displayName)}</b> · ${tile.cardId ? esc(BOARD_CARD_BY_ID[tile.cardId]?.desc || '') : '空灵脉，外敌通行消耗 1 点精力。'}`;
-    }
-  }
-
-  const stripHtml = `
-    <div class="action-strip">
-      <div class="action-desc"><div class="action-desc-text">${stripDesc}</div></div>
-      ${stripBtns ? `<div class="action-btns">${stripBtns}</div>` : ''}
-    </div>
-  `;
-
-  const latestNews = world.chronicle.length > 0
-    ? world.chronicle[world.chronicle.length - 1].text
-    : `「${world.name}」静待演化。`;
-
-  const remainHours = Math.max(0, Number((world.totalHours - world.clockHour).toFixed(1)));
-  const readyExtract = world.clockHour >= world.totalHours;
-
-  let mainBtnsHtml = '';
-  if (isEnded) {
-    mainBtnsHtml = `
-      <button type="button" class="main-btn" id="btn-view-settlement">查看结算礼单</button>
-      <button type="button" class="main-btn gold" id="btn-new-world">再辟新界</button>
-    `;
-  } else if (world.phase === 'sealed') {
-    mainBtnsHtml = `
-      <button type="button" class="main-btn" id="btn-clock-1h">推进 1h</button>
-      <button type="button" class="main-btn" id="btn-clock-open">封门圆满开界</button>
-      <button type="button" class="main-btn gold" id="btn-extract-world" title="封门中可点此加速至终局炼界">炼界(${remainHours}h)</button>
-    `;
-  } else {
-    const midBtn = activeExplorers.length > 0
-      ? `<button type="button" class="main-btn" id="btn-step-bots">演进 1 步(${activeExplorers.length})</button>`
-      : `<button type="button" class="main-btn" id="btn-spawn-bots">投放 5 外敌</button>`;
-    mainBtnsHtml = `
-      <button type="button" class="main-btn compact" id="btn-clock-1h">+1h</button>
-      ${midBtn}
-      ${activeExplorers.length > 0 ? `<button type="button" class="main-btn compact" id="btn-spawn-bots" title="追加新一波域外入侵者">+5敌</button>` : ''}
-      <button type="button" class="main-btn gold ${readyExtract ? 'pulse' : ''}" id="btn-extract-world">
-        ${readyExtract ? '炼界萃取！' : `炼界(${remainHours}h)`}
-      </button>
-    `;
-  }
-
-  // 桌面端右侧入侵者与界史面板
-  const invListHtml = activeExplorers.length > 0
-    ? activeExplorers.map((e) => `
-        <button type="button" class="mini-list-item clickable" data-focus-exp="${e.pos ? e.pos.join(',') : ''}">
-          <div>
-            <span class="flag-dot ${e.archetype}" style="margin-right:5px;vertical-align:middle"></span>
-            <b>${esc(e.name)}</b>
-            <span style="color:var(--text-sub);margin-left:4px">${e.pos ? `(${e.pos[0] + 1},${e.pos[1] + 1})` : '待降'}</span>
-          </div>
-          <span style="font-size:11px;color:var(--gold)">血${Math.round(e.hpPct * 100)}% · 精${e.energy}</span>
-        </button>
-      `).join('')
-    : `<div class="mini-list-item" style="color:var(--text-muted)">${world.phase === 'sealed' ? '封门养界中，推至洞开后可投放 5 名域外入侵者！' : '界内暂无存活外敌，点「投放 5 外敌」引诸天强敌入瓮！'}</div>`;
-
-  const newsListHtml = world.chronicle.slice(-8).reverse().map((c) => `
-    <div class="mini-list-item">
-      <span>${esc(c.text)}</span>
-      <span style="font-size:10.5px;color:var(--text-muted);flex-shrink:0">${c.hour}h</span>
-    </div>
-  `).join('');
-
-  const mobileInvChips = activeExplorers.length > 0
-    ? `<div class="quick-chip-rail mobile-only">${activeExplorers.map((e) => {
-        const isLocked = selCoord && e.pos && selCoord[0] === e.pos[0] && selCoord[1] === e.pos[1];
-        return `<button type="button" class="ctx-chip clickable ${isLocked ? 'gold' : ''}" data-focus-exp="${e.pos ? e.pos.join(',') : ''}">
-          <i class="flag-dot ${e.archetype}" style="width:7px;height:7px"></i>${esc(e.name.slice(0, 4))} ${Math.round(e.hpPct * 100)}%
-        </button>`;
-      }).join('')}</div>`
-    : `<div class="quick-chip-rail mobile-only"><span class="ctx-chip">存活 ${activeExplorers.length}</span><span class="ctx-chip">白骨灯 ${fallenExplorers.length} 盏</span><span class="ctx-chip gold">押金反哺 ${fmtYi(world.economyLedger.forfeitedToCreatorYi)}</span></div>`;
-
-  const dockHtml = `
-    <div class="dock-panel">
-      <div class="ticker-bar mobile-only" data-open-drawer="chronicle">
-        <span class="ticker-tag">界史</span>
-        <span class="ticker-txt">${esc(latestNews)}</span>
-      </div>
-      ${mobileInvChips}
-
-      <div class="desktop-only">
-        <div class="side-section-title">
-          <span>在场入侵者（${activeExplorers.length} 活 / ${fallenExplorers.length} 陨）</span>
-          <span style="font-size:11px;color:var(--text-sub)">押金反哺 ${fmtYi(world.economyLedger.forfeitedToCreatorYi)}</span>
+  // 选中疆域明细 + 天道上帝之手条
+  const regionInspectorHtml = `
+    <section class="px-panel region-inspector">
+      <div class="ri-head">
+        <div>
+          <b>${escHtml(selReg.name)}${selReg.isCoreRegion ? ' · <em class="core-tag">真核所在</em>' : ''}</b>
+          <small>${escHtml(selReg.ownerSectName)} · 灵气 ${selReg.aura} · 活人 ${selReg.livingNpcs.length}${localInvs.length > 0 ? ` · 域外客 ${localInvs.length}` : ''}</small>
         </div>
-        <div style="display:flex;flex-direction:column;gap:5px;max-height:190px;overflow-y:auto">${invListHtml}</div>
-        <div class="side-section-title" style="margin-top:4px"><span>《界史快讯》</span></div>
-        <div class="side-scroll">${newsListHtml}</div>
+        ${selReg.anomalies.length > 0 ? `<span class="anom-pill">${escHtml(selReg.anomalies[0])}</span>` : ''}
       </div>
 
-      <div class="dock-actions">${mainBtnsHtml}</div>
-    </div>
+      ${isSealing ? `
+        <div class="god-bar cols-3">
+          <button type="button" class="mini" data-god="bless_npc" data-npc="${escHtml(regTopNpc?.id || '')}" ${view.authorityPoints < 0.8 || !regTopNpc ? 'disabled' : ''}>
+            点化${escHtml(regTopNpc ? regTopNpc.name : '修士')} (-0.8)
+          </button>
+          <button type="button" class="mini" data-god="aura_surge" data-reg="${escHtml(selReg.id)}" ${view.authorityPoints < 0.8 ? 'disabled' : ''}>
+            降灵潮 (-0.8)
+          </button>
+          <button type="button" class="mini" data-god="trigger_calamity" data-reg="${escHtml(selReg.id)}" ${view.authorityPoints < 1.0 ? 'disabled' : ''}>
+            引大劫 (-1.0)
+          </button>
+        </div>
+      ` : isOpenOrRush ? `
+        <div class="god-target-line">
+          <span>锁定目标：<b>${targetInv ? `${escHtml(targetInv.name)}（${escHtml(REGION_BY_ID[targetInv.regionId]?.shortName || '')}·血${Math.round(targetInv.hpPct * 100)}%）` : '暂无域外客（点下方投放）'}</b></span>
+        </div>
+        <div class="god-bar cols-4">
+          <button type="button" class="mini" data-god="trib_real" data-target="${escHtml(targetInv?.id || '')}" ${!targetInv || view.authorityPoints < 1.0 ? 'disabled' : ''}>
+            降真劫(1.0)
+          </button>
+          <button type="button" class="mini" data-god="trib_fake" data-target="${escHtml(targetInv?.id || '')}" ${!targetInv || view.authorityPoints < 0.5 || world.fakeTribUsed >= 2 ? 'disabled' : ''}>
+            放假劫(0.5)
+          </button>
+          <button type="button" class="mini" data-god="bless_elder" data-npc="${escHtml(regTopNpc?.id || '')}" ${!regTopNpc || regTopNpc.openBlessed || view.authorityPoints < 1.0 ? 'disabled' : ''}>
+            赐法老祖(1.0)
+          </button>
+          <button type="button" class="mini is-primary" data-god="avatar_intercept" data-target="${escHtml(targetInv?.id || '')}" ${!targetInv || targetInv.avatarInterceptedCount >= 1 || view.authorityPoints < 1.4 ? 'disabled' : ''}>
+            化身截杀(1.4)
+          </button>
+        </div>
+      ` : `
+        <div class="god-ended-line">此界已尘埃落定（${view.phase === 'extracted' ? '炼界萃取圆满' : '界心已被攻破'}）。</div>
+      `}
+    </section>
   `;
 
-  container.innerHTML = `
-    <div class="stage-grid">
-      <div class="stage-left">
-        ${ctxHtml}
-        ${boardHtml}
-        ${stripHtml}
+  // 三签卷轴内容
+  let tabBodyHtml = '';
+  if (st.creatorLogTab === 'chronicle') {
+    const items = [...view.chronicle].reverse().slice(0, 36);
+    tabBodyHtml = items.map((c) => `
+      <div class="chron-row is-${escHtml(c.kind || 'history')}">
+        <span class="chron-yr">${escHtml(fmtYearShort(c.year))}</span>
+        <p>${escHtml(c.text)}</p>
       </div>
-      <div class="stage-right">
+    `).join('') || '<div class="empty-note">尚无演化纪事</div>';
+  } else if (st.creatorLogTab === 'npcs') {
+    const sorted = [...view.livingNpcs].sort((a, b) => (b.isPeakElder ? 1 : 0) - (a.isPeakElder ? 1 : 0) || b.realmIdx - a.realmIdx);
+    tabBodyHtml = sorted.map((n) => {
+      const sect = view.sects.find((s) => s.id === n.sectId);
+      const reg = REGION_BY_ID[n.regionId];
+      const latest = n.history[n.history.length - 1] || '';
+      return `
+        <div class="npc-row ${n.isPeakElder ? 'is-peak' : ''}">
+          <div class="npc-top">
+            <b>${escHtml(n.name)} <small>${escHtml(n.title)}</small></b>
+            <span class="realm-tag">${escHtml(n.realmName)}</span>
+          </div>
+          <div class="npc-meta">
+            <span>${escHtml(sect?.name || '散修')} · ${escHtml(reg?.shortName || '')}</span>
+            <span>寿 ${Math.round(n.age)}/${Math.round(n.maxAge)}岁 · 战力 ${n.power.toFixed(2)}</span>
+          </div>
+          <p class="npc-bio">${escHtml(latest)}</p>
+        </div>
+      `;
+    }).join('');
+  } else {
+    const allInvs = [...view.allInvaders].reverse();
+    tabBodyHtml = allInvs.length === 0
+      ? '<div class="empty-note">暂无域外降临者踏入此界（界门洞开后可投放域外客）。</div>'
+      : allInvs.map((inv) => {
+          const reg = REGION_BY_ID[inv.regionId];
+          const isSel = inv.id === targetInv?.id && inv.status === 'active';
+          const statusTxt = inv.status === 'active' ? `血 ${Math.round(inv.hpPct * 100)}%`
+            : inv.status === 'dead' ? '已陨落'
+            : inv.status === 'broke_core' ? '破核得手'
+            : '已撤离';
+          return `
+            <div class="inv-row ${isSel ? 'is-sel' : ''} is-${inv.status}">
+              <div class="inv-top">
+                <b>${escHtml(inv.name)} <small>${inv.isRanger ? '游侠' : '劫主'}</small></b>
+                <span class="inv-st">${escHtml(inv.realmName)} · ${statusTxt}</span>
+              </div>
+              <div class="inv-meta">
+                <span>位于 ${escHtml(reg?.shortName || '')} · 已破律 ${inv.brokenWorldLaws.length} · 携宝 ${inv.lootValueYi}亿</span>
+                ${inv.status === 'active' ? `<button type="button" class="mini-inline" data-lock-inv="${escHtml(inv.id)}">${isSel ? '已锁定' : '锁定施法'}</button>` : ''}
+              </div>
+              ${inv.deathCause ? `<p class="inv-dead-note">${escHtml(inv.deathCause)}</p>` : ''}
+            </div>
+          `;
+        }).join('');
+  }
+
+  // 底栏核心控制条
+  let dockHtml = '';
+  if (isSealing) {
+    dockHtml = `
+      <div class="sim-dock cols-2">
+        <button type="button" class="btn btn-primary" id="btn-clock-1h">演化推进 +1h</button>
+        <button type="button" class="btn" id="btn-clock-open">一键演至洞开 (${view.sealHours}h)</button>
+      </div>
+    `;
+  } else if (isOpenOrRush) {
+    if (st.creatorReadyToExtract) {
+      dockHtml = `
+        <div class="sim-dock cols-2">
+          <button type="button" class="btn btn-primary is-extract-pulse" id="btn-manual-extract">✦ 立即炼界萃取！</button>
+          <button type="button" class="btn" id="btn-step-bots" ${view.activeInvaders.length === 0 ? 'disabled' : ''}>外敌推进 · ${view.activeInvaders.length}人存活</button>
+        </div>
+      `;
+    } else {
+      dockHtml = `
+        <div class="sim-dock cols-3">
+          <button type="button" class="btn btn-primary" id="btn-clock-1h">推进 +1h<small>同步演外敌</small></button>
+          <button type="button" class="btn" id="btn-step-bots" ${view.activeInvaders.length === 0 ? 'disabled' : ''}>外敌推进<small>${view.activeInvaders.length}人存活</small></button>
+          <button type="button" class="btn" id="btn-spawn-bots" ${view.phase !== 'open' ? 'disabled' : ''}>投放 5 域外客<small>${view.phase === 'open' ? '入场抢夺' : '已闭门'}</small></button>
+        </div>
+      `;
+    }
+  } else {
+    dockHtml = `
+      <div class="sim-dock cols-2">
+        <button type="button" class="btn btn-primary" id="btn-view-result">查看炼界道果结算</button>
+        <button type="button" class="btn" id="btn-forge-next">另辟新界</button>
+      </div>
+    `;
+  }
+
+  stage.innerHTML = `
+    <div class="sim-live-layout">
+      <div class="sim-col-left">
+        <!-- 顶部时钟与权柄条 -->
+        <section class="mobile-hud sim-hud">
+          <div class="sim-hud-top">
+            <div class="sim-world-title">
+              <b>${escHtml(view.name)}</b>
+              <span class="phase-pill ${pInfo.cls}">${pInfo.text}</span>
+            </div>
+            <span class="sim-year-txt">第 ${Math.round(view.currentYear).toLocaleString('zh-CN')} 仙年</span>
+          </div>
+          <div class="sim-hud-meta">
+            <span>时钟 <b>${view.clockHour.toFixed(1)}/${view.totalHours}h</b></span>
+            <span>活人 <b>${view.livingNpcs.length}</b> · 宗门 <b>${aliveSects.length}</b></span>
+            <span>权柄 <b>${view.authorityPoints.toFixed(1)}/${view.maxAuthorityPoints}</b></span>
+          </div>
+        </section>
+
+        <!-- 水墨山河六域势图 -->
+        <section class="px-panel map-panel">
+          ${renderCreatorMapSvg(view, selReg.id)}
+          <div class="map-legend">
+            <span>暗律：${view.darkLaws.length > 0 ? view.darkLaws.map((d) => escHtml(d.name)).join(' / ') : '无'}</span>
+            <span>界心盾 ${Math.round(view.coreDefense.startShieldPct * 100)}%</span>
+          </div>
+        </section>
+
+        ${regionInspectorHtml}
+      </div>
+
+      <div class="sim-col-right">
+        <!-- 极简三签卷轴（固定高度优雅滚动） -->
+        <section class="story-scroll sim-scroll-box">
+          <div class="mini-tabs">
+            <button type="button" class="tab ${st.creatorLogTab === 'chronicle' ? 'is-active' : ''}" data-clog-tab="chronicle">世界编年史</button>
+            <button type="button" class="tab ${st.creatorLogTab === 'npcs' ? 'is-active' : ''}" data-clog-tab="npcs">本界活人谱(${view.livingNpcs.length})</button>
+            <button type="button" class="tab ${st.creatorLogTab === 'invaders' ? 'is-active' : ''}" data-clog-tab="invaders">域外入侵(${view.activeInvaders.length})</button>
+          </div>
+          <div class="sim-scroll-inner">${tabBodyHtml}</div>
+        </section>
+
         ${dockHtml}
       </div>
     </div>
   `;
 
-  // 绑定事件
-  container.querySelectorAll('[data-open-drawer]').forEach((el) => {
-    el.addEventListener('click', () => openDrawer(el.getAttribute('data-open-drawer')));
-  });
-
-  container.querySelectorAll('[data-live-cell]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      st.creatorSelectedCell = btn.getAttribute('data-live-cell').split(',').map(Number);
-      notify(false);
+  // 绑定地图点击
+  stage.querySelectorAll('[data-map-region]').forEach((node) => {
+    node.addEventListener('click', () => {
+      st.creatorSelectedRegionId = node.getAttribute('data-map-region');
+      const rObj = view.regions.find((r) => r.id === st.creatorSelectedRegionId);
+      if (rObj?.activeInvaders?.length > 0) {
+        st.creatorSelectedInvaderId = rObj.activeInvaders[0].id;
+      }
+      notify();
     });
   });
 
-  container.querySelectorAll('[data-focus-exp]').forEach((btn) => {
+  // 绑定三签切换
+  stage.querySelectorAll('[data-clog-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const raw = btn.getAttribute('data-focus-exp');
-      if (raw) {
-        st.creatorSelectedCell = raw.split(',').map(Number);
-        notify(false);
-      }
+      st.creatorLogTab = btn.getAttribute('data-clog-tab');
+      notify();
     });
   });
 
-  // 上帝视角干预（真劫 / 假劫 / 赐法 / 化身截杀手打弈道盘）
-  container.querySelectorAll('[data-live-intervene]').forEach((btn) => {
+  // 锁定域外入侵者
+  stage.querySelectorAll('[data-lock-inv]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const kind = btn.getAttribute('data-live-intervene');
-      if (kind === 'bless_guardian') {
-        const [r, c] = btn.getAttribute('data-coord').split(',').map(Number);
-        const res = creatorGridIntervene(world, st.creator, { kind, row: r, col: c });
-        showToast(res.ok ? '天道赐法成功！老祖回血升战力！' : res.reason);
-        notify();
-        return;
-      }
+      st.creatorSelectedInvaderId = btn.getAttribute('data-lock-inv');
+      const inv = view.activeInvaders.find((e) => e.id === st.creatorSelectedInvaderId);
+      if (inv) st.creatorSelectedRegionId = inv.regionId;
+      notify();
+    });
+  });
 
-      const targetId = btn.getAttribute('data-target-id');
+  // 天道上帝之手
+  stage.querySelectorAll('[data-god]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const kind = btn.getAttribute('data-god');
+      const npcId = btn.getAttribute('data-npc');
+      const regId = btn.getAttribute('data-reg');
+      const targetId = btn.getAttribute('data-target');
+
       if (kind === 'avatar_intercept') {
-        const res = creatorGridIntervene(world, st.creator, { kind, targetId, interactive: true });
+        const res = creatorGodAction(world, st.creator, { kind, targetId, interactive: true });
         if (!res.ok) {
-          showToast(res.reason);
+          showToast(res.reason || '施法失败', 'warn');
           return;
         }
-        // 让造物主亲自操盘「巡天化身」作为 A 攻打入侵者 B，严格透传引擎原局参数，结算时自动翻转 winner 交回 finalize！
-        const s0 = res.session.getState();
-        const swapSession = createYidaoSession({
-          specA: buildFighterSpec({
-            id: s0.B.id,
-            name: s0.B.name,
-            styleId: world.avatarConfig.styleId,
-            main: world.avatarConfig.main,
-            slots: world.avatarConfig.slots,
-            feintSlot: world.avatarConfig.feintSlot,
-            feintTell: world.avatarConfig.feintTell,
-            power: s0.B.power,
-            hpPct: s0.B.hp / s0.B.maxHp,
-            startShieldPct: s0.B.startShieldPct || 0,
-            interventions: s0.B.interventionsLeft,
-            isWorldGuard: true,
-          }),
-          specB: buildFighterSpec({
-            id: s0.A.id,
-            name: s0.A.name,
-            styleId: s0.A.styleId,
-            main: s0.A.main,
-            slots: s0.A.slots,
-            feintSlot: s0.A.feintSlot,
-            feintTell: s0.A.feintTell,
-            power: s0.A.power,
-            hpPct: s0.A.hp / s0.A.maxHp,
-            startShieldPct: s0.A.startShieldPct || 0,
-            interventions: s0.A.interventionsLeft,
-            darkLawBreaks: s0.A.darkLawBreaks,
-            baitCount: s0.A.baitCount,
-          }),
-          seed: `${world.seed}|swap-intercept|${world.actionSeq}`,
-          interactive: true,
-          darkLaws: world.activeBattleDarkLaws,
-          tieBreak: 'defender',
-          keepLog: true,
-        });
-
-        openYidaoModal({
-          title: `巡天化身截杀 · ${s0.A.name}`,
-          session: swapSession,
-          invertWinner: true,
-          onFinish: (mappedRes) => {
-            const out = res.finalize(mappedRes);
-            showToast(out.killed ? `镇杀成功！${s0.A.name}化作白骨残灯！` : `${s0.A.name}拼死击退了你的巡天化身！`);
+        const exp = res.explorer;
+        openYidaoBattleModal({
+          session: res.interactiveSession,
+          title: '天道化身亲临截杀',
+          subtitle: `造物主化身 截杀 域外客「${exp.name}」`,
+          onComplete: (fightRes) => {
+            if (fightRes.winner === 'A') {
+              exp.hpPct = Number(Math.max(0, exp.hpPct - 0.58).toFixed(3));
+              if (exp.hpPct <= 0.08) {
+                killExplorerInWorld(world, st.creator, exp, '遭造物主天道化身亲临截杀身陨');
+                showToast(`天道化身当场斩杀「${exp.name}」！`, 'gold');
+              } else {
+                exp.log.push(`【天道化身截杀】拼死遁逃重伤仅剩 ${Math.round(exp.hpPct * 100)}% 血！`);
+                showToast(`天道化身重创「${exp.name}」（余血 ${Math.round(exp.hpPct * 100)}%）！`, 'ok');
+              }
+            } else {
+              exp.hpPct = Number(Math.max(0.15, fightRes.B.hpPct).toFixed(3));
+              exp.power = Number((exp.power * 1.04).toFixed(3));
+              exp.log.push('【击退天道化身】竟硬生生击退造物主截杀化身，气势大涨！');
+              showToast(`「${exp.name}」悍然击退了截杀化身！`, 'warn');
+            }
             notify();
           },
         });
         return;
       }
 
-      const res = creatorGridIntervene(world, st.creator, { kind, targetId });
-      showToast(res.ok ? (kind === 'trib_fake' ? '已降假劫云虚张声势！' : '紫霄真劫云已压顶！') : res.reason);
+      const res = creatorGodAction(world, st.creator, {
+        kind,
+        npcId: npcId || undefined,
+        regionId: regId || undefined,
+        targetId: targetId || undefined,
+      });
+      if (!res.ok) {
+        showToast(res.reason || '天道权柄施展失败', 'warn');
+        return;
+      }
+      showToast(res.text || '天道施法成功！', 'ok');
       notify();
     });
   });
 
-  // 推进 1h
-  container.querySelector('#btn-clock-1h')?.addEventListener('click', () => {
-    const prevStage = world.sealStage;
-    const res = advanceBoardClock(world, st.creator, 1);
-    if (res.phase === 'extracted') {
-      openDrawer('settlement', { mode: 'creator_extracted', world });
-    } else if (world.sealStage > prevStage) {
-      showToast(`封门第 ${world.sealStage} 阶突破！全盘宗门老祖境界暴涨！`);
-    } else {
-      showToast(`推进 1h → 当前 ${world.clockHour}/${world.totalHours}h`);
-    }
-    notify();
-  });
-
-  // 封门圆满开界
-  container.querySelector('#btn-clock-open')?.addEventListener('click', () => {
-    const need = Math.max(0.5, world.sealHours - world.clockHour);
-    advanceBoardClock(world, st.creator, need);
-    showToast(`界门洞开！全盘老祖已臻终局境界，可投放 5 外敌！`);
-    notify();
-  });
-
-  // 投放 5 名不同流派域外入侵者
-  container.querySelector('#btn-spawn-bots')?.addEventListener('click', () => {
-    if (world.phase !== 'open') {
-      showToast('仅界门洞开期可投放域外入侵者！');
-      return;
-    }
-    st.botWaveSeq += 1;
-    const rng = createRng(`${world.seed}|wave|${st.botWaveSeq}`);
-    const nicknames = {
-      detective_raider: '玄机劫主',
-      stealth_assassin: '幽影刺客',
-      ranger_broker: '青衫游侠',
-      reckless_raider: '铁剑莽夫',
-      greedy_looter: '贪金客',
-    };
-    let count = 0;
-    BOARD_EXPLORER_ARCHETYPE_IDS.forEach((archId, idx) => {
-      const cfg = buildBoardBotConfig(archId, st.botWaveSeq * 10 + idx, `${world.seed}|b|${st.botWaveSeq}|${idx}`);
-      cfg.name = `${nicknames[archId] || cfg.name}${st.botWaveSeq > 1 ? st.botWaveSeq : ''}`;
-      const ent = enterBoardWorld(world, cfg);
-      if (ent.ok) {
-        runBoardBotTurn(world, st.creator, ent.explorer, rng);
-        count += 1;
-      }
-    });
-    const firstAct = world.explorers.find((e) => e.status === 'active' && e.pos);
-    if (firstAct) st.creatorSelectedCell = [...firstAct.pos];
-    showToast(`已投放 ${count} 名域外入侵者降生外圈！点红旗格可施法！`);
-    notify();
-  });
-
-  // 演进 1 步
-  container.querySelector('#btn-step-bots')?.addEventListener('click', () => {
-    const rng = createRng(`${world.seed}|step|${world.actionSeq + 1}|${world.explorers.length}`);
-    world.actionSeq += 1;
-    const active = world.explorers.filter((e) => e.status === 'active');
-    for (const exp of active) {
-      if (world.phase === 'plundered' || world.phase === 'extracted') break;
-      runBoardBotTurn(world, st.creator, exp, rng);
-    }
-    if (world.phase === 'plundered') {
-      openDrawer('settlement', { mode: 'creator_plundered', world });
-    } else {
-      const stillAct = world.explorers.find((e) => e.status === 'active' && e.pos);
-      if (stillAct) st.creatorSelectedCell = [...stillAct.pos];
-      showToast('界内群雄推进 1 步！');
-    }
-    notify();
-  });
-
-  // 炼界萃取
-  container.querySelector('#btn-extract-world')?.addEventListener('click', () => {
-    if (world.clockHour < world.totalHours) {
-      advanceBoardClock(world, st.creator, world.totalHours - world.clockHour);
-    } else {
-      extractBoardWorld(world, st.creator);
-    }
-    openDrawer('settlement', { mode: 'creator_extracted', world });
-    notify();
-  });
-
-  container.querySelector('#btn-view-settlement')?.addEventListener('click', () => {
-    openDrawer('settlement', {
-      mode: world.phase === 'extracted' ? 'creator_extracted' : 'creator_plundered',
-      world,
-    });
-  });
-
-  container.querySelector('#btn-new-world')?.addEventListener('click', () => {
-    st.creatorWorld = null;
-    st.creatorSelectedCell = null;
-    notify();
-  });
+  // 底部时钟与演化按钮
+  stage.querySelector('#btn-clock-1h')?.addEventListener('click', () => stepCreatorClock(1, true));
+  stage.querySelector('#btn-clock-open')?.addEventListener('click', () => fastForwardToOpen());
+  stage.querySelector('#btn-spawn-bots')?.addEventListener('click', () => spawnWaveOfBots(5));
+  stage.querySelector('#btn-step-bots')?.addEventListener('click', () => stepCreatorBotsAction());
+  stage.querySelector('#btn-manual-extract')?.addEventListener('click', () => triggerManualExtract());
+  stage.querySelector('#btn-view-result')?.addEventListener('click', () => openDrawer('extract-result', { world }));
+  stage.querySelector('#btn-forge-next')?.addEventListener('click', () => startNewCreatorCycle());
 }
 
-export function renderCreatorView(container) {
+export function renderCreatorView(stage) {
   const st = getState();
-  if (st.creatorWorld) renderLiveView(container);
-  else renderBuildView(container);
+  if (!st.creatorWorld) renderGenesisScroll(stage);
+  else renderLiveWorld(stage);
 }

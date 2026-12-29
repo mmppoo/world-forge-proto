@@ -1,7 +1,14 @@
 /**
- * 4×4 单屏活沙盘 · 真实 Chrome 端到端全流程点击验收与严格单屏硬断言（零依赖 CDP）
- * 断言：consoleErrors===0, pageErrors===0, selectElements===0, horizontalOverflow===0,
- *       390×844 主屏 scrollHeight <= 920px, 星图零暗法则/策略术语泄密。
+ * 《这仙我修定了》造世界 · 演化模拟器 真实 Chrome CDP 端到端验收（scripts/e2e-ui-check.mjs）
+ *
+ * 覆盖：
+ * - 390×844 三套本体皮肤（玄墨 a / 玉简 c / 宣纸 b）+ 1280×800 桌面双栏
+ * - 造物主创世卷轴（暗法则上限硬拦截、零 <select>）
+ * - 造物主开天演化水墨山河六域势图 + 投放 5 域外客 + 上帝之手
+ * - 诸天万界星图严格零泄密（禁出现暗法则真名与策略名）
+ * - 降临者本体风修仙主屏 + 宗门/活人交互 + 真实拉起双轨道逐回合 4 招弈道盘弹窗
+ * - 玩家图鉴抽屉（六大暗法则/生态六域/生存指南）+ 页内古风重开确认弹窗
+ * - 严检 consoleErrors===0, pageErrors===0, selectElements===0, horizontalOverflow===0
  */
 import fs from 'node:fs';
 import net from 'node:net';
@@ -125,7 +132,7 @@ async function launchChromeWithRetry(maxAttempts = 3) {
   const bin = findChrome();
   let lastErr = null;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wf-cdp-v3-'));
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wf-cdp-v4-'));
     const port = await getFreePort();
     const proc = spawn(bin, [
       '--headless=new',
@@ -186,36 +193,26 @@ async function main() {
   const assertPageClean = async (stageLabel, maxScrollHeight = null) => {
     const info = await client.eval(`(() => {
       const app = document.getElementById('app');
-      const main = document.getElementById('main-stage');
       return {
+        ui: document.documentElement.dataset.ui || '',
         selectCount: document.querySelectorAll('select').length,
         scrollW: document.documentElement.scrollWidth,
         clientW: document.documentElement.clientWidth,
         bodyScrollW: document.body.scrollWidth,
         scrollH: document.documentElement.scrollHeight,
-        bodyScrollH: document.body.scrollHeight,
         appScrollH: app ? app.scrollHeight : 0,
-        mainScrollH: main ? main.scrollHeight : 0,
         textLen: document.body.innerText.trim().length,
       };
     })()`);
-    heightReport[stageLabel] = {
-      docScrollH: info.scrollH,
-      bodyScrollH: info.bodyScrollH,
-      appScrollH: info.appScrollH,
-      mainScrollH: info.mainScrollH,
-    };
-    if (info.selectCount !== 0) throw new Error(`[${stageLabel}] 检测到 ${info.selectCount} 个禁止使用的 <select> 元素`);
+    heightReport[stageLabel] = { ui: info.ui, scrollH: info.scrollH, appScrollH: info.appScrollH };
+    if (info.selectCount !== 0) throw new Error(`[${stageLabel}] 检测到 ${info.selectCount} 个禁止使用的 <select>`);
     if (info.scrollW > info.clientW || info.bodyScrollW > info.clientW) {
-      throw new Error(`[${stageLabel}] 发生横向溢出: scrollW=${info.scrollW}, bodyScrollW=${info.bodyScrollW}, clientW=${info.clientW}`);
+      throw new Error(`[${stageLabel}] 横向溢出: scrollW=${info.scrollW}, bodyScrollW=${info.bodyScrollW}, clientW=${info.clientW}`);
     }
-    if (maxScrollHeight !== null) {
-      const actualH = Math.max(info.scrollH, info.bodyScrollH, info.appScrollH);
-      if (actualH > maxScrollHeight) {
-        throw new Error(`[${stageLabel}] 违反严格单屏硬断言！实测高度 ${actualH}px > ${maxScrollHeight}px`);
-      }
+    if (maxScrollHeight !== null && info.scrollH > maxScrollHeight) {
+      throw new Error(`[${stageLabel}] 页面高度超标：${info.scrollH}px > ${maxScrollHeight}px`);
     }
-    if (info.textLen < 30) throw new Error(`[${stageLabel}] 页面渲染异常（文本过短）`);
+    if (info.textLen < 40) throw new Error(`[${stageLabel}] 页面内容异常过短`);
     return info;
   };
 
@@ -227,7 +224,7 @@ async function main() {
       return true;
     })()`);
     if (!ok) throw new Error(`点击失败或按钮不可用：${label} (${selector})`);
-    await sleep(220);
+    await sleep(200);
   };
 
   const clearToasts = () => client.eval(`(() => { const el = document.getElementById('toast-stack'); if (el) el.innerHTML = ''; })()`);
@@ -239,109 +236,107 @@ async function main() {
     await client.eval(`localStorage.clear(); location.reload();`);
     await sleep(750);
 
-    // 1. 造物主摆盘态（390×844 玄墨金 · 严格单屏 <= 920px）
-    const synLinesCount = await client.eval(`document.querySelectorAll('.synergy-svg .syn-beam').length`);
-    if (synLinesCount < 3) throw new Error(`造物主默认神局未渲染足够 SVG 连锁光束：${synLinesCount}`);
-    await assertPageClean('01_creator_board_build_390', 920);
-    shots.push(await client.screenshot('01_creator_board_build_390.png'));
-
-    // 点击「封门开界」→ 推进 1h 看老祖破境 → 封门圆满开界 → 投放 5 外敌 → 演进 3 步制造活战场与白骨残灯
-    await clickSel('#btn-open-world', '封门开界');
-    await clickSel('#btn-clock-1h', '封门推进1h');
-    await clickSel('#btn-clock-open', '封门圆满开界');
-    await clickSel('#btn-spawn-bots', '投放5外敌');
-    for (let s = 0; s < 3; s++) {
-      const canStep = await client.eval(`Boolean(document.querySelector('#btn-step-bots:not([disabled])'))`);
-      if (canStep) await clickSel('#btn-step-bots', `演进第${s + 1}步`);
-    }
+    // 1. 造物主创世卷轴（390×844 玄墨皮肤）+ 校验暗法则硬上限拦截（2/2 绝不变 3/2！）
+    await clickSel('[data-toggle-law="ni_feng"]', '测试点第3条暗法则触发硬拦截');
+    const capText = await client.eval(`document.querySelector('.cap-badge')?.textContent || ''`);
+    if (!capText.includes('2/2')) throw new Error(`暗法则上限硬拦截异常：${capText}`);
     await clearToasts();
-    await sleep(160);
+    await assertPageClean('01_creator_genesis_xuanmo_390', 1480);
+    shots.push(await client.screenshot('01_creator_genesis_xuanmo_390.png'));
 
-    // 2. 造物主守界态（390×844 玄墨金 · 上帝视角看小旗+白骨灯 · 严格单屏 <= 920px）
-    await assertPageClean('02_creator_board_live_390', 920);
-    shots.push(await client.screenshot('02_creator_board_live_390.png'));
+    // 2. 开天辟地 → 封门演化 +1h → 一键演至洞开 → 投放 5 域外客 → 推进 1h（同步演外敌）
+    await clickSel('#btn-open-world', '开天辟地·启动演化');
+    await clickSel('#btn-clock-1h', '封门演化 +1h');
+    await clickSel('#btn-clock-open', '一键演至洞开');
+    await clickSel('#btn-spawn-bots', '投放 5 名域外客');
+    await clickSel('#btn-clock-1h', '开放推进 +1h (同步演外敌)');
+    await clearToasts();
+    const mapNodes = await client.eval(`document.querySelectorAll('.ink-map-svg .map-node').length`);
+    if (mapNodes !== 6) throw new Error(`水墨山河六域势图节点数异常：${mapNodes}`);
+    await assertPageClean('02_creator_sim_live_390', 980);
+    shots.push(await client.screenshot('02_creator_sim_live_390.png'));
 
-    // 3. 切换【闯异界】诸天星图 · 严格零泄密 + 单屏断言
-    await clickSel('[data-role-tab="explorer"]', '切至闯异界诸天星图');
-    await sleep(180);
+    // 3. 切换「玉简」(c) 皮肤 + 进入【域外·降生】诸天万界星图（严格零泄密断言！）
+    await clickSel('#btn-theme-toggle', '切至宣纸(b)');
+    await clickSel('#btn-theme-toggle', '切至玉简(c)');
+    await clickSel('[data-role-tab="explorer"]', '切至域外·降生星图');
+    await clearToasts();
     const starCheck = await client.eval(`(() => ({
+      ui: document.documentElement.dataset.ui,
       worlds: document.querySelectorAll('[data-star-world]').length,
       text: document.body.innerText,
     }))()`);
-    if (starCheck.worlds < 3) throw new Error(`诸天星图活界数量不足：${starCheck.worlds}`);
-    const forbidden = ['逆丹毒', '逆锋劫', '折寿道', '伪道血祭', '伪道宗门', '贪婪迷雾', '绝灵死域', '均衡钓鱼', '薄投稳守', '豪赌裸奔'];
+    if (starCheck.ui !== 'c') throw new Error(`玉简皮肤切换失败：${starCheck.ui}`);
+    if (starCheck.worlds < 3) throw new Error(`星图活界数量不足：${starCheck.worlds}`);
+    const forbidden = ['逆丹毒', '逆锋劫', '折寿速修', '血祭天道', '绝灵天潮', '贪欲心魔', '均衡演化钓鱼局', '薄投稳守铁壁局', '豪赌裸奔无暗律局'];
     for (const bad of forbidden) {
-      if (starCheck.text.includes(bad)) {
-        throw new Error(`诸天星图泄密！出现禁用词「${bad}」`);
-      }
+      if (starCheck.text.includes(bad)) throw new Error(`诸天星图泄密！出现禁用词「${bad}」`);
     }
-    await clearToasts();
-    await assertPageClean('03_explorer_starmap_390', 920);
-    shots.push(await client.screenshot('03_explorer_starmap_390.png'));
+    await assertPageClean('03_explorer_starmap_yujian_390', 960);
+    shots.push(await client.screenshot('03_explorer_starmap_yujian_390.png'));
 
-    // 4. 择第 2 座自带白骨残灯的域外活界（青冥劫墟）分神降生 → 踩 (0,0) 灵泉取清泉水 → 踩 (0,1) 枯药魔教亮起「炼清泉破毒教！」+ 四邻扫雷感知 + 迷雾白骨残灯！
+    // 4. 切换「宣纸」(b) 皮肤 → 择域外活界分神降生 → 闭关修炼 + 游历打探（本体风修仙主屏！）
+    await clickSel('#btn-theme-toggle', '切至玄墨(a)');
+    await clickSel('#btn-theme-toggle', '切至宣纸(b)');
     const secondStar = await client.eval(`document.querySelectorAll('[data-star-world]')[1]?.getAttribute('data-star-world') || ''`);
-    if (secondStar) await clickSel(`[data-star-world="${secondStar}"]`, '选青冥劫墟');
-    await clickSel('#btn-enter-world', '分神降生');
-    await clickSel('[data-fog-cell="0,0"]', '首步降生(0,0)太初灵泉');
-    await clickSel('[data-fog-cell="0,1"]', '踏入(0,1)枯药魔教激活炼清泉破毒教');
+    if (secondStar) await clickSel(`[data-star-world="${secondStar}"]`, '选第二座域外活界');
+    await clickSel('#btn-enter-world', '分神降生·踏入此界');
+    await clickSel('#btn-exp-roam', '游历打探');
+    await clickSel('#btn-exp-cultivate', '闭关修炼');
     await clearToasts();
-    await sleep(180);
-    await assertPageClean('04_explorer_fog_board_390', 920);
-    shots.push(await client.screenshot('04_explorer_fog_board_390.png'));
+    await assertPageClean('04_explorer_cultivate_xuanzhi_390', 980);
+    shots.push(await client.screenshot('04_explorer_cultivate_xuanzhi_390.png'));
 
-    // 5. 触发金色反利用大招「炼清泉破毒教！」，再手打斩枯药魔教老祖 → 拉起 4 招弈道盘弹窗！
-    const hasCp = await client.eval(`Boolean(document.querySelector('[data-exp-act="counterplay"]'))`);
-    if (hasCp) await clickSel('[data-exp-act="counterplay"]', '触发炼清泉破毒教');
-    const hasGuardFight = await client.eval(`Boolean(document.querySelector('[data-exp-act="fight-guardian"]'))`);
-    if (hasGuardFight) {
-      await clickSel('[data-exp-act="fight-guardian"]', '斩老祖(手打弈道盘)');
-    } else {
-      await clickSel('#btn-open-sandbox', '打开鉴弹窗');
-      await clickSel('[data-sb-tab="duel"]', '切至1v1切磋');
-      await clickSel('#btn-launch-duel', '拉起弈道盘1v1');
-    }
+    // 5. 切至【宗门活人】→ 挑战本土活修士拉起双轨道逐回合 4 招弈道盘弹窗！
+    await clickSel('[data-exp-tab="locals"]', '切至宗门活人');
+    await clickSel('[data-fight-npc]', '斩杀夺宝(弈道盘)');
     await clearToasts();
-    await sleep(220);
-    await assertPageClean('05_yidao_battle_390');
-    shots.push(await client.screenshot('05_yidao_battle_390.png'));
+    const ydCheck = await client.eval(`(() => ({
+      roundTxt: document.querySelector('.yd-round-pill')?.textContent || '',
+      tracks: document.querySelectorAll('.yd-track-block').length,
+      choices: document.querySelectorAll('[data-yidao-choice]').length,
+    }))()`);
+    if (!ydCheck.roundTxt.includes('第 1 /')) throw new Error(`弈道盘跳过了第 1 回合！${ydCheck.roundTxt}`);
+    if (ydCheck.tracks !== 2) throw new Error(`弈道盘双轨道数量异常：${ydCheck.tracks}`);
+    if (ydCheck.choices !== 5) throw new Error(`弈道盘拆招按钮数量异常：${ydCheck.choices}`);
+    await assertPageClean('05_yidao_dual_track_390');
+    shots.push(await client.screenshot('05_yidao_dual_track_390.png'));
 
-    // 手点 1 次临场拆招 → 一键自动打完 → 收剑定局
-    const hasChoice = await client.eval(`Boolean(document.querySelector('[data-yidao-choice="counter_guard"]'))`);
-    if (hasChoice) await clickSel('[data-yidao-choice="counter_guard"]', '硬挡减伤');
-    const hasAuto = await client.eval(`Boolean(document.querySelector('[data-yidao-act="auto-finish"]'))`);
-    if (hasAuto) await clickSel('[data-yidao-act="auto-finish"]', '一键自动打完');
+    // 手点 1 次中性拆招 → 再一键自动打完 → 收剑定局
+    await clickSel('[data-yidao-choice="counter_guard"]', '硬挡减伤');
+    await clickSel('[data-yidao-act="auto-finish"]', '一键自动打完');
     await clickSel('[data-yidao-act="commit-close"]', '收剑定局');
-    await sleep(200);
 
-    // 6. 打开「鉴」弹窗（16/16 门禁沙盘）并现场真跑 30 局实时模拟
-    await clickSel('#btn-open-sandbox', '打开鉴·16/16门禁沙盘');
-    await sleep(220);
-    const hasLiveSimBtn = await client.eval(`Boolean(document.querySelector('#btn-run-live-sim'))`);
-    if (hasLiveSimBtn) await clickSel('#btn-run-live-sim', '现场真跑30局模拟');
+    // 6. 打开玩家图鉴抽屉（六大暗法则 + 生态六域 + 生存指南，以及底部校验入口）
+    await clickSel('#btn-open-codex', '打开图鉴');
     await clearToasts();
-    await sleep(200);
-    await assertPageClean('06_drawer_and_sim_390');
-    shots.push(await client.screenshot('06_drawer_and_sim_390.png'));
-    await clickSel('[data-close-drawer]', '关闭鉴弹窗');
+    const codexTxt = await client.eval(`document.querySelector('#drawer-modal')?.innerText || ''`);
+    if (!codexTxt.includes('逆丹毒') || !codexTxt.includes('破律绝招')) {
+      throw new Error('图鉴缺少六大暗法则玩家指南内容');
+    }
+    await assertPageClean('06_codex_drawer_390');
+    shots.push(await client.screenshot('06_codex_drawer_390.png'));
+    await clickSel('[data-close-drawer]', '关闭图鉴');
 
-    // 7. 切回造物主守界态 → 1280×800 桌面单屏双栏验收
+    // 验证「重开」按钮走页内古风二次确认弹窗（非原生 confirm）
+    await clickSel('#btn-reset-all', '点重开触发页内古风二次确认');
+    const hasCustomConfirm = await client.eval(`Boolean(document.querySelector('#btn-confirm-reset-yes'))`);
+    if (!hasCustomConfirm) throw new Error('重开按钮未弹出页内古风二次确认弹窗！');
+    await clickSel('[data-close-drawer]', '取消重开');
+
+    // 7. 切回造物主活世界 → 390×844 宣纸皮肤实拍（水墨山河图 + 深檀木顶栏/HUD）
     await clickSel('[data-role-tab="creator"]', '切回造物主');
+    await clearToasts();
+    await assertPageClean('07_creator_sim_xuanzhi_390', 980);
+    shots.push(await client.screenshot('07_creator_sim_xuanzhi_390.png'));
+
+    // 8. 切至 1280×800 桌面双栏（玄墨皮肤）并验收水墨山河图 + 编年史双栏布局
+    await clickSel('#btn-theme-toggle', '切至玉简(c)');
+    await clickSel('#btn-theme-toggle', '切至玄墨(a)');
     await client.setViewport(1280, 800, false);
     await clearToasts();
-    await sleep(200);
-    await assertPageClean('07_desktop_dual_1280', 840);
-    shots.push(await client.screenshot('07_desktop_dual_1280.png'));
-
-    // 8. 切回 390×844 并一键切换「宣纸朱」浅色古风主题
-    await client.setViewport(390, 844, true);
-    await clickSel('#btn-theme-toggle', '切至宣纸朱浅色皮肤');
-    await clearToasts();
-    await sleep(200);
-    const themeNow = await client.eval(`document.documentElement.getAttribute('data-theme')`);
-    if (themeNow !== 'paper') throw new Error(`宣纸朱主题切换失败：${themeNow}`);
-    await assertPageClean('08_paper_theme_390', 920);
-    shots.push(await client.screenshot('08_paper_theme_390.png'));
+    await assertPageClean('08_desktop_sim_dual_1280', 860);
+    shots.push(await client.screenshot('08_desktop_sim_dual_1280.png'));
 
     if (consoleErrors.length > 0) throw new Error(`Console Errors: ${consoleErrors.join(' | ')}`);
     if (pageErrors.length > 0) throw new Error(`Page Errors: ${pageErrors.join(' | ')}`);
@@ -352,7 +347,7 @@ async function main() {
       pageErrors: 0,
       selectElements: 0,
       horizontalOverflow: 0,
-      strictSingleScreenPassed: true,
+      themesVerified: ['a(玄墨)', 'b(宣纸)', 'c(玉简)'],
       heightReport,
       screenshots: shots,
     }, null, 2));

@@ -363,28 +363,90 @@ function planUnitAction(u, foe, round, seedPrefix) {
 }
 
 /** 构造与人类玩家 100% 等价的公开桌面信息（严格零透视，绝不含 isFeint / 未翻开招式！） */
-function buildPublicPromptView(observer, target, targetPlan, round) {
+function buildPublicPromptView(observer, target, targetPlan, round, observerPlan = null) {
   const slotsView = target.slots.map((mvId, idx) => {
+    const isCurrent = targetPlan.slotPos === idx;
     if (target.revealedSlots[idx]) {
       const d = getMoveDetail(target, mvId);
-      return { index: idx, revealed: true, moveId: mvId, moveName: d.name, tellKind: d.tellKind || 'none' };
+      return { index: idx, revealed: true, isCurrent, moveId: mvId, moveName: d.name, tellKind: d.tellKind || 'none' };
     }
-    return { index: idx, revealed: false, moveId: null, moveName: '【暗招未露】', tellKind: null };
+    return { index: idx, revealed: false, isCurrent, moveId: null, moveName: '【暗招未露】', tellKind: null };
   });
+
+  const mySlotsView = observer.slots.map((mvId, idx) => {
+    const d = getMoveDetail(observer, mvId);
+    const isCurrent = observerPlan ? observerPlan.slotPos === idx : (observer.slotIdx % observer.slotLen) === idx;
+    return {
+      index: idx,
+      isCurrent,
+      moveId: mvId,
+      moveName: d.name,
+      tellKind: d.tellKind || 'none',
+      mpCost: d.mp || 0,
+      cdLeft: observer.cds[mvId] || 0,
+    };
+  });
+
+  const hasCounterableTell = Boolean(
+    !targetPlan.skippedByFreeze && targetPlan.tellKind && targetPlan.tellKind !== 'none' && targetPlan.tellKind !== 'strike'
+  );
+  const readableTell = targetPlan.tell
+    || (targetPlan.skippedByFreeze
+      ? '对方已被定身冰封，本合动弹不得。'
+      : '对方沉稳递出平攻蓄灵或试探轻招，暂无大破绽可拆，可照常出招。');
 
   return {
     round,
+    maxRounds: MAX_ROUNDS,
+    myName: observer.name,
+    myLaw: observer.main,
+    myLawName: observer.law?.name || observer.main,
+    myStyleName: observer.styleName,
+    mySlotsView,
+    myPlannedMove: observerPlan
+      ? {
+          moveId: observerPlan.moveId,
+          moveName: observerPlan.detail?.name || observerPlan.moveId,
+          isSig: Boolean(observerPlan.isSig),
+          fromTactic: observerPlan.fromTactic || null,
+          slotPos: observerPlan.slotPos ?? -1,
+        }
+      : null,
+    myStats: {
+      hp: observer.hp,
+      maxHp: observer.maxHp,
+      shield: observer.shield,
+      mp: observer.mp,
+      maxMp: observer.maxMp,
+      qi: observer.qi,
+      maxQi: QI_MAX,
+      buffs: Object.keys(observer.st),
+    },
     foeName: target.name,
     foeLaw: target.main,
+    foeLawName: target.law?.name || target.main,
+    foeStyleName: target.styleName,
     foeStyleTag: target.styleTag,
     foeSlotPos: targetPlan.slotPos,
     foeSlotsView: slotsView,
+    foeStats: {
+      hp: target.hp,
+      maxHp: target.maxHp,
+      shield: target.shield,
+      mp: target.mp,
+      maxMp: target.maxMp,
+      qi: target.qi,
+      maxQi: QI_MAX,
+      buffs: Object.keys(target.st),
+    },
     foeObservedFeintCount: target.observedFeintCount,
     foeRecentMoves: target.observedMoves.slice(-4),
     foeCharged: target.charged === 1,
-    tell: targetPlan.tell,
+    hasCounterableTell,
+    tell: readableTell,
     tellKind: targetPlan.tellKind,
     interventionsLeft: observer.interventionsLeft,
+    canIntervene: observer.interventionsLeft > 0 && !targetPlan.skippedByFreeze,
     myHpPct: Number((observer.hp / observer.maxHp).toFixed(3)),
     foeHpPct: Number((target.hp / target.maxHp).toFixed(3)),
     myQi: observer.qi,
@@ -518,6 +580,8 @@ export function createYidaoSession(config) {
   let pendingDecision = null;
   let roundState = null;
   let budgetExceeded = false;
+  let interactiveMode = Boolean(interactive);
+  let lastRoundLog = [];
   const keyMoments = [];
 
   const emit = (text, meta = {}) => {
@@ -1091,38 +1155,44 @@ export function createYidaoSession(config) {
 
   function step() {
     if (finished) return buildResult();
-    if (pendingDecision) return { finished: false, waitingForInput: true, prompt: pendingDecision };
+    if (pendingDecision) return { finished: false, waitingForInput: true, round, prompt: pendingDecision, lastRoundLog };
 
     while (!finished) {
-      if (!interactive && budgetMs > 0 && Date.now() - startTime > budgetMs) {
+      if (!interactiveMode && budgetMs > 0 && Date.now() - startTime > budgetMs) {
         budgetExceeded = true;
         return finishFight();
       }
 
+      const logBefore = log.length;
       startRoundEffects();
-      if (A.hp <= 0 || B.hp <= 0) return finishFight();
+      if (A.hp <= 0 || B.hp <= 0) {
+        lastRoundLog = log.slice(logBefore);
+        return finishFight();
+      }
 
       const first = determineOrder();
       const planA = planUnitAction(A, B, round, `${seed}|r${round}`);
       const planB = planUnitAction(B, A, round, `${seed}|r${round}`);
-      roundState = { first, planA, planB };
+      roundState = { first, planA, planB, logBefore };
 
       const hasTellB = Boolean(!planB.skippedByFreeze && planB.tellKind && planB.tellKind !== 'none' && planB.tellKind !== 'strike');
       const hasTellA = Boolean(!planA.skippedByFreeze && planA.tellKind && planA.tellKind !== 'none' && planA.tellKind !== 'strike');
 
-      if (interactive && hasTellB && A.interventionsLeft > 0) {
-        pendingDecision = buildPublicPromptView(A, B, planB, round);
-        return { finished: false, waitingForInput: true, prompt: pendingDecision };
+      // 逐回合透明交互：严禁跳过第 1 回合、严禁拆招用光后黑箱连跳多回合！
+      if (interactiveMode) {
+        pendingDecision = buildPublicPromptView(A, B, planB, round, planA);
+        return { finished: false, waitingForInput: true, round, prompt: pendingDecision, lastRoundLog };
       }
 
       const choiceByA = hasTellB && A.interventionsLeft > 0
-        ? chooseAutoIntervention(buildPublicPromptView(A, B, planB, round), autoIntelligenceA, rng)
+        ? chooseAutoIntervention(buildPublicPromptView(A, B, planB, round, planA), autoIntelligenceA, rng)
         : 'keep';
       const choiceByB = hasTellA && B.interventionsLeft > 0
-        ? chooseAutoIntervention(buildPublicPromptView(B, A, planA, round), autoIntelligenceB, rng)
+        ? chooseAutoIntervention(buildPublicPromptView(B, A, planA, round, planB), autoIntelligenceB, rng)
         : 'keep';
 
       const endRes = completeCurrentRound(choiceByA, choiceByB);
+      lastRoundLog = log.slice(logBefore);
       if (endRes) return endRes;
     }
     return buildResult();
@@ -1132,13 +1202,40 @@ export function createYidaoSession(config) {
     if (finished) return buildResult();
     if (!pendingDecision) return step();
     pendingDecision = null;
-    const { planA } = roundState;
+    const { planA, logBefore } = roundState;
     const hasTellA = Boolean(!planA.skippedByFreeze && planA.tellKind && planA.tellKind !== 'none' && planA.tellKind !== 'strike');
     const choiceByB = hasTellA && B.interventionsLeft > 0
-      ? chooseAutoIntervention(buildPublicPromptView(B, A, planA, round), autoIntelligenceB, rng)
+      ? chooseAutoIntervention(buildPublicPromptView(B, A, planA, round, planBRef()), autoIntelligenceB, rng)
       : 'keep';
-    const endRes = completeCurrentRound(choiceByA, choiceByB);
+    const safeChoiceA = A.interventionsLeft > 0 ? choiceByA : 'keep';
+    const endRes = completeCurrentRound(safeChoiceA, choiceByB);
+    lastRoundLog = log.slice(logBefore);
     if (endRes) return endRes;
+    return step();
+  }
+
+  function planBRef() {
+    return roundState?.planB || null;
+  }
+
+  /** 一键自动打完剩余回合（供玩家主动点击，绝不未经同意偷偷跳过） */
+  function autoFinish() {
+    if (finished) return buildResult();
+    interactiveMode = false;
+    if (pendingDecision) {
+      const { planA, planB } = roundState;
+      const hasTellB = Boolean(!planB.skippedByFreeze && planB.tellKind && planB.tellKind !== 'none' && planB.tellKind !== 'strike');
+      const autoA = hasTellB && A.interventionsLeft > 0
+        ? chooseAutoIntervention(pendingDecision, autoIntelligenceA, rng)
+        : 'keep';
+      pendingDecision = null;
+      const hasTellA = Boolean(!planA.skippedByFreeze && planA.tellKind && planA.tellKind !== 'none' && planA.tellKind !== 'strike');
+      const choiceByB = hasTellA && B.interventionsLeft > 0
+        ? chooseAutoIntervention(buildPublicPromptView(B, A, planA, round, planB), autoIntelligenceB, rng)
+        : 'keep';
+      const endRes = completeCurrentRound(autoA, choiceByB);
+      if (endRes) return endRes;
+    }
     return step();
   }
 
@@ -1159,7 +1256,23 @@ export function createYidaoSession(config) {
     };
   }
 
-  return { step, decide, scoutDefender, getState: () => ({ round, finished, A, B, log }) };
+  return {
+    step,
+    decide,
+    autoFinish,
+    scoutDefender,
+    getState: () => ({
+      round,
+      maxRounds: MAX_ROUNDS,
+      finished,
+      waitingForInput: Boolean(pendingDecision),
+      prompt: pendingDecision,
+      lastRoundLog,
+      A,
+      B,
+      log,
+    }),
+  };
 }
 
 export function runYidaoFight(config) {

@@ -1,234 +1,205 @@
 /**
- * 4×4 单屏活沙盘全局状态管理（public/js/state.js）
- * 全程相对路径引用 ../../src/engine/...，零 Set，全可 JSON 持久化。
+ * 《这仙我修定了》造世界 · 演化模拟器全局状态中心（public/js/state.js）
+ *
+ * 严格零 Set、100% JSON 可序列化、严格相对路径、严格硬拦截暗法则上限、
+ * 预置 2 座 (+1 备用) 完整未消耗奇遇与老祖的域外活界，绝不泄密。
  */
 
 import {
-  BOARD_SIZE,
-  BOARD_CARDS,
-  BOARD_CARD_BY_ID,
-  BOARD_PRESETS,
-  BOARD_PRESET_IDS,
   WORLD_TIERS,
   INVEST_TIERS,
+  WORLD_ECOLOGIES,
+  WORLD_DARK_LAWS,
+  WORLD_DARK_LAW_BY_ID,
+  REGIONS,
+  REGION_BY_ID,
+  COMBAT_STYLES,
+  COMBAT_STYLE_BY_ID,
   resolveTierInvest,
-  coordKey,
-  isEdgeCoord,
-} from '../../src/engine/boardData.js';
+  previewWorldCreationCost,
+} from '../../src/engine/worldConfig.js';
 import {
   createCreatorProfile,
-  cloneBoardGrid,
-  applyBoardPreset,
-  evaluateBoard,
-  createBoardWorld,
-  advanceBoardClock,
-  enterBoardWorld,
-  stepBoardTile,
-  postCoordIntel,
-} from '../../src/engine/boardSim.js';
+  createSimWorld,
+  advanceWorldClock,
+  extractWorld,
+} from '../../src/engine/worldSimCore.js';
 import {
-  BOARD_CREATOR_STRATEGIES,
-  BOARD_EXPLORER_ARCHETYPE_IDS,
-  buildBoardBotConfig,
-  runBoardBotTurn,
-} from '../../src/engine/boardBots.js';
-import { COMBAT_STYLES, COMBAT_STYLE_BY_ID } from '../../src/engine/laws.js';
-import { createRng } from '../../src/engine/yidaoKernel.js';
+  enterWorldAsInvader,
+  getInvaderView,
+  cultivate,
+  roamAndInvestigate,
+  takePill,
+  breakDarkLaw,
+  interactSectOrNpc,
+  travelRegion,
+  assaultWorldCore,
+  retreatFromWorld,
+  postWorldIntel,
+  buyWorldIntel,
+  resolveInvaderTribulation,
+} from '../../src/engine/invaderLife.js';
+import {
+  SIM_EXPLORER_ARCHETYPE_IDS,
+  buildSimBotConfig,
+} from '../../src/engine/simBots.js';
+import { createRng, hashStr } from '../../src/engine/yidaoKernel.js';
 
-const STORAGE_KEY = 'world-forge-board-v4-state';
+const STORAGE_KEY = 'wd_world_sim_v5_state';
 
-const DARK_LAW_OMEN_MAP = {
-  ni_dan: '丹霞倒悬，坊市隐有焦苦腥风',
-  ni_feng: '铅云悬断剑，山巅金铁哀鸣',
-  zhe_shou: '田草朝生暮死，光阴流速诡谲',
-  xue_ji: '古殿香火极盛，青阶微渗暗红潮气',
-  tan_lan: '荒冢宝光冲霄，紫雾缭绕惑心',
-  jue_ling: '地脉灵潮忽涨忽退，星光骤明骤暗',
-};
+export const UI_THEMES = Object.freeze([
+  { id: 'a', name: '玄墨', desc: '玄墨金 · 深墨古金' },
+  { id: 'b', name: '宣纸', desc: '宣纸卷 · 素纸朱砂' },
+  { id: 'c', name: '玉简', desc: '玉简青 · 青铜琥珀' },
+]);
 
-/** 严格零泄密：只输出诗意模糊天象，绝不暴露任何暗法则真名与策略名！ */
-export function buildBlindWorldOmen(world) {
-  const darks = Array.isArray(world.activeDarkLawCards) ? world.activeDarkLawCards : [];
-  if (darks.length === 0) {
-    return '天光澄澈、宝气冲霄，似是一座灵机丰沛的富庶古界。';
-  }
-  const picked = darks.slice(0, 2).map((id) => DARK_LAW_OMEN_MAP[id]).filter(Boolean);
-  return `${picked.join('；')}。`;
-}
+const RANDOM_WORLD_NAMES = [
+  '太虚古界', '青冥道域', '紫霄仙庭', '玄黄灵原', '赤明劫墟',
+  '鸿蒙大界', '沧澜山河', '玉衡玄天', '幽篁灵界', '扶摇古域',
+  '昆仑道界', '九霄荒域', '归墟仙原', '太初灵墟',
+];
 
-/** 生成 2 座自带前人白骨残灯与黑市坐标的域外道主活界，确保降临者随时有局可闯 */
-export function buildNpcWorlds() {
+const listeners = new Set();
+
+function buildFreshForeignWorlds() {
   const specs = [
     {
+      name: '青冥古界',
       creatorName: '青冥道主',
-      worldName: '青冥劫墟',
-      stratId: 'balanced_bait_creator',
-      tierId: 'tier2',
-      seed: 'npc-world-alpha-v4',
+      tierId: 'tier1',
+      investTierId: 'heavy',
+      ecologyId: 'ancient_ruins',
+      coreRegionId: 'jinyuan',
+      darkLaws: ['ni_dan', 'xue_ji'],
+      avatarStyleId: 'iron_array',
+      avatarFeintSlot: 1,
+      avatarFeintTell: 'heal',
+      seed: 'foreign-qingming-v5',
     },
     {
-      creatorName: '赤明真君',
-      worldName: '赤明药原',
-      stratId: 'turtle_iron_creator',
+      name: '赤明血域',
+      creatorName: '赤明魔尊',
+      tierId: 'tier2',
+      investTierId: 'standard',
+      ecologyId: 'demonic_rise',
+      coreRegionId: 'ximo',
+      darkLaws: ['ni_feng', 'zhe_shou', 'tan_lan'],
+      avatarStyleId: 'blood_frenzy',
+      avatarFeintSlot: 1,
+      avatarFeintTell: 'shield',
+      seed: 'foreign-chiming-v5',
+    },
+    {
+      name: '沧澜剑原',
+      creatorName: '沧澜剑主',
       tierId: 'tier1',
-      seed: 'npc-world-beta-v4',
+      investTierId: 'standard',
+      ecologyId: 'sword_flourish',
+      coreRegionId: 'beijing',
+      darkLaws: ['jue_ling', 'ni_feng'],
+      avatarStyleId: 'sword_rush',
+      avatarFeintSlot: 1,
+      avatarFeintTell: 'shield',
+      seed: 'foreign-canglan-v5',
     },
   ];
 
-  const out = [];
+  const list = [];
   for (const sp of specs) {
     const npcCreator = createCreatorProfile(sp.creatorName);
-    const strat = BOARD_CREATOR_STRATEGIES[sp.stratId];
-    const opts = strat.buildOptions(sp.tierId, sp.seed);
-    // 让预置星图活界呈现各具特色的天象与连锁格局（如青冥劫墟走血祭皇陵+枯荣岁泉）
-    if (sp.worldName === '青冥劫墟' && Array.isArray(opts.grid)) {
-      for (let r = 0; r < opts.grid.length; r++) {
-        for (let c = 0; c < opts.grid[r].length; c++) {
-          if (opts.grid[r][c] === 'ni_dan') opts.grid[r][c] = 'xue_ji';
-          else if (opts.grid[r][c] === 'tan_lan') opts.grid[r][c] = 'zhe_shou';
-        }
-      }
-    }
-    const created = createBoardWorld(npcCreator, { ...opts, worldName: sp.worldName });
+    const created = createSimWorld(npcCreator, sp);
     if (!created.ok) continue;
     const w = created.world;
-    // 推进至界门洞开
-    advanceBoardClock(w, npcCreator, w.sealHours);
-
-    // 预先跑 2 名先驱探索者，留下真实白骨残灯 + 1~2 条游侠黑市坐标（零造假！）
-    const rng = createRng(`${sp.seed}|pioneers`);
-    const pioneerSpecs = [
-      buildBoardBotConfig('reckless_raider', 0, `${sp.seed}|p0`),
-      buildBoardBotConfig('ranger_broker', 1, `${sp.seed}|p1`),
-    ];
-    pioneerSpecs[0].name = '铁剑莽夫';
-    pioneerSpecs[1].name = '青衫游侠';
-
-    for (const p of pioneerSpecs) {
-      const ent = enterBoardWorld(w, p);
-      if (!ent.ok) continue;
-      let steps = 8;
-      while (ent.explorer.status === 'active' && w.phase === 'open' && steps-- > 0) {
-        runBoardBotTurn(w, npcCreator, ent.explorer, rng);
-      }
-      // 如果游侠探到了非空格还没挂牌，顺手挂 1 条坐标上黑市
-      if (ent.explorer.isRanger && ent.explorer.status === 'active' && w.intelMarket.length === 0) {
-        for (const k of ent.explorer.explored) {
-          const [r, c] = k.split(',').map(Number);
-          if (w.tiles[r][c].cardId) {
-            postCoordIntel(w, ent.explorer.id, r, c);
-            break;
-          }
-        }
-      }
-    }
-
-    // 保底：若莽夫碰巧没死，把第一格暗法则或雷池上记 1 盏真实遭遇残灯，确保迷雾玩法一眼可感
-    const hasAnyBone = w.tiles.some((row) => row.some((t) => t.bones.length > 0));
-    if (!hasAnyBone) {
-      const hazard = w.tiles.flat().find((t) => t.category === 'dark_law' || t.cardId === 'fake_core' || t.cardId === 'lei_chi');
-      if (hazard) {
-        hazard.bones.push({
-          explorerId: 'pioneer-0',
-          name: '断剑散修',
-          cause: '断剑散修误触凶险阵眼陨落于此',
-          hour: w.clockHour,
-        });
-      }
-    }
-
-    out.push({ world: w, creator: npcCreator });
+    // 完整演完封门期，使六域宗门/活人/巅峰老祖/史传传闻自然成熟，但不跑任何机器人消耗奇遇！
+    advanceWorldClock(w, npcCreator, w.sealHours);
+    w.isForeignPreset = true;
+    list.push({ world: w, ownerCreator: npcCreator });
   }
-  return out;
+  return list;
 }
 
-export function createInitialState() {
-  const creator = createCreatorProfile('太初造物主');
-  const defaultTierId = 'tier2';
-  const defaultPresetId = 'balanced_bait_board';
-  const presetApplied = applyBoardPreset(defaultPresetId, defaultTierId, 'heavy');
-  const defaultStyle = COMBAT_STYLE_BY_ID.iron_array;
-  const explorerStyle = COMBAT_STYLE_BY_ID.karma_reckon;
-
+function createInitialDraft() {
+  const style = COMBAT_STYLE_BY_ID.iron_array || COMBAT_STYLES[0];
   return {
-    theme: 'ink', // 'ink' | 'paper'
-    activeRole: 'creator', // 'creator' | 'explorer'
-    creator,
-
-    // 造物主摆盘草稿
-    draft: {
-      tierId: defaultTierId,
-      investTierId: presetApplied.investId,
-      extraRareBoost: { qihun: 0, hai_mat: 0, reincarnation: 0, world_origin: 0 },
-      presetIdx: 0,
-      presetId: defaultPresetId,
-      grid: presetApplied.grid,
-      deckTab: 'infra', // 'infra' | 'dark_law' | 'core'
-      selectedCardId: 'dan_zong',
-      selectedCell: null, // [r, c]
-      moveSource: null,   // [r, c] 换位起点
-      lastSynergyFlash: null,
-      avatarStyleId: defaultStyle.id,
-      avatarSlots: [...defaultStyle.defaultSlots],
-      avatarFeintSlot: defaultStyle.defaultFeintSlot,
-      avatarFeintTell: defaultStyle.defaultFeintTell,
-      worldSeq: 1,
-    },
-
-    // 造物主当前活世界（null 表示摆盘态，非 null 表示守界态）
-    creatorWorld: null,
-    creatorSelectedCell: null, // [r, c]
-    botWaveSeq: 0,
-
-    // 降临者星图 & 当前闯界态
-    npcWorlds: buildNpcWorlds(),
-    explorer: {
-      selectedWorldId: null,
-      entryMode: 'raider', // 'raider' | 'ranger'
-      activeWorldId: null,
-      playerId: null,
-      selectedCell: null, // [r, c]
-      scoutMode: false,
-      lastLog: '任选 4×4 外圈边缘 12 格之一，免费分神踏入翻开首格迷雾！',
-      styleId: explorerStyle.id,
-      slots: [...explorerStyle.defaultSlots],
-      feintSlot: explorerStyle.defaultFeintSlot,
-      feintTell: explorerStyle.defaultFeintTell,
-    },
-
-    // 轻量抽屉/弹窗状态
-    drawer: null, // null | { kind, payload }
-    simReport: null,
-    liveSimResult: null,
+    name: '玄黄古界',
+    tierId: 'tier1',
+    investTierId: 'standard',
+    ecologyId: 'lingqi_abundant',
+    darkLaws: ['ni_dan', 'xue_ji'],
+    coreRegionId: 'zhongzhou',
+    avatarStyleId: style.id,
+    avatarSlots: [...style.defaultSlots],
+    avatarFeintSlot: style.defaultFeintSlot,
+    avatarFeintTell: style.defaultFeintTell,
   };
 }
 
-let STATE = createInitialState();
-const LISTENERS = new Set();
+function createInitialState() {
+  let initUi = 'a';
+  try {
+    const q = new URLSearchParams(window.location.search).get('ui');
+    if (q && ['a', 'b', 'c'].includes(q)) initUi = q;
+  } catch { /* ignore */ }
+
+  const invaderStyle = COMBAT_STYLE_BY_ID.karma_reckon || COMBAT_STYLES[0];
+  const foreignWorlds = buildFreshForeignWorlds();
+
+  return {
+    version: 5,
+    uiTheme: initUi, // 'a' 玄墨 | 'b' 宣纸 | 'c' 玉简
+    activeRole: 'creator', // 'creator' | 'explorer'
+    creator: createCreatorProfile('无上超脱主'),
+    draft: createInitialDraft(),
+    creatorWorld: null,
+    creatorSelectedRegionId: 'zhongzhou',
+    creatorSelectedInvaderId: null,
+    creatorLogTab: 'chronicle', // 'chronicle' | 'npcs' | 'invaders'
+    creatorReadyToExtract: false,
+    foreignWorlds,
+    explorerSelectedWorldId: foreignWorlds[0]?.world?.id || null,
+    explorerTokenMode: 'raider', // 'raider' | 'ranger'
+    explorerStyleConfig: {
+      styleId: invaderStyle.id,
+      slots: [...invaderStyle.defaultSlots],
+      feintSlot: invaderStyle.defaultFeintSlot,
+      feintTell: invaderStyle.defaultFeintTell,
+    },
+    activeExplorerRun: null, // { worldId, invaderId, isOwnWorld }
+    explorerTab: 'log', // 'log' | 'locals' | 'map'
+    expandedNpcId: null,
+    drawer: null, // null | { kind: 'assets'|'codex'|'avatar'|'confirm-reset'|'extract-result', payload? }
+    codexTab: 'laws', // 'laws' | 'ecology' | 'guide' | 'verify'
+    simReport: null,
+    liveSimSummary: null,
+    duelConfig: {
+      styleA: 'sword_rush',
+      styleB: 'iron_array',
+      darkLaw: 'none',
+    },
+  };
+}
+
+let state = createInitialState();
 
 export function getState() {
-  return STATE;
+  return state;
 }
 
 export function subscribe(fn) {
-  LISTENERS.add(fn);
-  return () => LISTENERS.delete(fn);
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+export function notify() {
+  saveState();
+  for (const fn of listeners) fn(state);
 }
 
 export function saveState() {
   try {
-    const snap = {
-      theme: STATE.theme,
-      activeRole: STATE.activeRole,
-      creator: STATE.creator,
-      draft: STATE.draft,
-      creatorWorld: STATE.creatorWorld,
-      botWaveSeq: STATE.botWaveSeq,
-      npcWorlds: STATE.npcWorlds,
-      explorer: STATE.explorer,
-    };
+    const snap = { ...state, simReport: null, drawer: null };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(snap));
-  } catch { /* ignore quota */ }
+  } catch { /* quota/private mode */ }
 }
 
 export function loadState() {
@@ -236,159 +207,515 @@ export function loadState() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return;
     const parsed = JSON.parse(raw);
-    if (!parsed || !parsed.creator || !parsed.draft?.grid) return;
-    STATE = {
-      ...createInitialState(),
+    if (!parsed || parsed.version !== 5 || !parsed.creator || !Array.isArray(parsed.foreignWorlds)) return;
+    const base = createInitialState();
+    state = {
+      ...base,
       ...parsed,
+      simReport: null,
       drawer: null,
-      simReport: STATE.simReport,
-      liveSimResult: STATE.liveSimResult,
     };
-    document.documentElement.setAttribute('data-theme', STATE.theme || 'ink');
+    enforceDraftDarkLawCap();
   } catch {
-    STATE = createInitialState();
+    state = createInitialState();
   }
 }
 
 export function resetAllState() {
-  const prevTheme = STATE.theme;
-  const prevSim = STATE.simReport;
-  localStorage.removeItem(STORAGE_KEY);
-  STATE = createInitialState();
-  STATE.theme = prevTheme;
-  STATE.simReport = prevSim;
-  document.documentElement.setAttribute('data-theme', STATE.theme);
-  notify();
-}
-
-export function notify(persist = true) {
-  if (persist) saveState();
-  for (const fn of LISTENERS) fn(STATE);
-}
-
-export function toggleTheme() {
-  STATE.theme = STATE.theme === 'ink' ? 'paper' : 'ink';
-  document.documentElement.setAttribute('data-theme', STATE.theme);
+  const prevTheme = state.uiTheme;
+  const prevReport = state.simReport;
+  try { localStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ }
+  state = createInitialState();
+  state.uiTheme = prevTheme;
+  state.simReport = prevReport;
   notify();
 }
 
 export function setRole(role) {
-  STATE.activeRole = role === 'explorer' ? 'explorer' : 'creator';
-  STATE.drawer = null;
-  clearToasts();
+  state.activeRole = role === 'explorer' ? 'explorer' : 'creator';
+  if (state.activeRole === 'explorer') {
+    const starList = getStarMapWorlds();
+    if (!starList.some((item) => item.world.id === state.explorerSelectedWorldId)) {
+      state.explorerSelectedWorldId = starList[0]?.world?.id || null;
+    }
+  }
+  notify();
+}
+
+export function cycleTheme() {
+  const order = ['a', 'b', 'c'];
+  const idx = order.indexOf(state.uiTheme);
+  state.uiTheme = order[(idx + 1) % order.length];
+  notify();
+}
+
+export function setTheme(themeId) {
+  if (!['a', 'b', 'c'].includes(themeId)) return;
+  state.uiTheme = themeId;
   notify();
 }
 
 export function openDrawer(kind, payload = null) {
-  STATE.drawer = { kind, payload };
-  clearToasts();
-  notify(false);
+  state.drawer = { kind, payload };
+  notify();
 }
 
 export function closeDrawer() {
-  STATE.drawer = null;
-  notify(false);
+  state.drawer = null;
+  notify();
 }
 
-/** 汇总诸天星图全部可选活界（造物主亲造活界 + 2 座域外道主活界） */
-export function getStarmapEntries() {
+export function setCodexTab(tab) {
+  state.codexTab = tab;
+  notify();
+}
+
+export function showToast(msg, tone = 'info') {
+  const stack = document.getElementById('toast-stack');
+  if (!stack) return;
+  const el = document.createElement('div');
+  el.className = `toast is-${tone}`;
+  el.textContent = msg;
+  stack.appendChild(el);
+  while (stack.children.length > 3) stack.removeChild(stack.firstChild);
+  setTimeout(() => {
+    el.classList.add('is-out');
+    setTimeout(() => el.remove(), 220);
+  }, 2800);
+}
+
+/** 严格硬拦截暗法则上限（绝不允许 3/2 等超槽情况！） */
+export function enforceDraftDarkLawCap() {
+  const resolved = resolveTierInvest(state.draft.tierId, state.draft.investTierId);
+  const cap = resolved.allowedDarkLaws;
+  const valid = [...new Set((state.draft.darkLaws || []).filter((id) => WORLD_DARK_LAW_BY_ID[id]))];
+  state.draft.darkLaws = valid.slice(0, cap);
+  return cap;
+}
+
+export function updateDraft(patch) {
+  state.draft = { ...state.draft, ...patch };
+  enforceDraftDarkLawCap();
+  notify();
+}
+
+export function toggleDraftDarkLaw(lawId) {
+  const cap = enforceDraftDarkLawCap();
+  const list = [...state.draft.darkLaws];
+  const idx = list.indexOf(lawId);
+  if (idx >= 0) {
+    list.splice(idx, 1);
+    state.draft.darkLaws = list;
+    notify();
+    return { ok: true, added: false };
+  }
+  if (list.length >= cap) {
+    showToast(`当前档位最多铭刻 ${cap} 条逆天暗法则，请先取消 1 条或提高档位！`, 'warn');
+    return { ok: false, reason: '已达暗法则上限' };
+  }
+  list.push(lawId);
+  state.draft.darkLaws = list;
+  notify();
+  return { ok: true, added: true };
+}
+
+export function randomizeWorldName() {
+  const pool = RANDOM_WORLD_NAMES.filter((n) => n !== state.draft.name);
+  const pick = pool[Math.floor(Math.random() * pool.length)] || '太虚古界';
+  state.draft.name = pick;
+  notify();
+}
+
+export function getDraftPreview() {
+  enforceDraftDarkLawCap();
+  return previewWorldCreationCost({
+    tierId: state.draft.tierId,
+    investTierId: state.draft.investTierId,
+    ecologyId: state.draft.ecologyId,
+    darkLaws: state.draft.darkLaws,
+  });
+}
+
+/** 诸天万界星图展示的 3 座活界（本尊已洞开活界 + 2 座域外活界；若本尊未洞开则展示 3 座完整域外活界） */
+export function getStarMapWorlds() {
   const entries = [];
-  if (STATE.creatorWorld && STATE.creatorWorld.phase !== 'extracted' && STATE.creatorWorld.phase !== 'plundered') {
+  if (state.creatorWorld && state.creatorWorld.phase === 'open') {
     entries.push({
-      id: STATE.creatorWorld.id,
+      world: state.creatorWorld,
+      ownerCreator: state.creator,
       isOwnWorld: true,
-      world: STATE.creatorWorld,
-      creator: STATE.creator,
     });
   }
-  for (const item of STATE.npcWorlds) {
-    if (item.world.phase === 'extracted' || item.world.phase === 'plundered') continue;
+  for (const fw of state.foreignWorlds) {
+    if (entries.length >= 3) break;
     entries.push({
-      id: item.world.id,
+      world: fw.world,
+      ownerCreator: fw.ownerCreator,
       isOwnWorld: false,
-      world: item.world,
-      creator: item.creator,
     });
   }
   return entries;
 }
 
-export function findWorldEntryById(worldId) {
-  if (STATE.creatorWorld && STATE.creatorWorld.id === worldId) {
-    return { id: STATE.creatorWorld.id, isOwnWorld: true, world: STATE.creatorWorld, creator: STATE.creator };
+export function findWorldBundleById(worldId) {
+  if (state.creatorWorld && state.creatorWorld.id === worldId) {
+    return { world: state.creatorWorld, ownerCreator: state.creator, isOwnWorld: true };
   }
-  const npc = STATE.npcWorlds.find((x) => x.world.id === worldId);
-  if (npc) return { id: npc.world.id, isOwnWorld: false, world: npc.world, creator: npc.creator };
+  const found = state.foreignWorlds.find((fw) => fw.world.id === worldId);
+  if (found) return { world: found.world, ownerCreator: found.ownerCreator, isOwnWorld: false };
   return null;
 }
 
+/** 刷新一座已坍缩/已破核的域外活界，保证随时可再开新局 */
+export function refreshForeignWorld(worldId) {
+  const idx = state.foreignWorlds.findIndex((fw) => fw.world.id === worldId);
+  if (idx < 0) return;
+  const old = state.foreignWorlds[idx].world;
+  const freshOwner = createCreatorProfile(old.creatorName || '域外道主');
+  const created = createSimWorld(freshOwner, {
+    name: old.name,
+    tierId: old.tierId,
+    investTierId: old.investTierId,
+    ecologyId: old.ecologyId,
+    coreRegionId: old.coreRegionId,
+    darkLaws: [...old.darkLaws],
+    avatarStyleId: old.avatarConfig.styleId,
+    avatarFeintSlot: old.avatarConfig.feintSlot,
+    avatarFeintTell: old.avatarConfig.feintTell,
+    seed: `${old.seed}-re-${Date.now()}`,
+  });
+  if (!created.ok) return;
+  advanceWorldClock(created.world, freshOwner, created.world.sealHours);
+  created.world.isForeignPreset = true;
+  state.foreignWorlds[idx] = { world: created.world, ownerCreator: freshOwner };
+  state.explorerSelectedWorldId = created.world.id;
+}
+
+// =========================================================================
+// 造物主世界操作：开界、推进时钟（不擅自跳过手动炼界按钮！）、投放与单步推演外敌
+// =========================================================================
+
+export function launchCreatorWorld() {
+  enforceDraftDarkLawCap();
+  const res = createSimWorld(state.creator, {
+    name: (state.draft.name || '').trim() || '玄黄古界',
+    tierId: state.draft.tierId,
+    investTierId: state.draft.investTierId,
+    ecologyId: state.draft.ecologyId,
+    darkLaws: [...state.draft.darkLaws],
+    coreRegionId: state.draft.coreRegionId,
+    avatarStyleId: state.draft.avatarStyleId,
+    avatarSlots: [...state.draft.avatarSlots],
+    avatarFeintSlot: state.draft.avatarFeintSlot,
+    avatarFeintTell: state.draft.avatarFeintTell,
+    seed: `player-world-${Date.now()}-${state.creator.stats.created}`,
+  });
+  if (!res.ok) {
+    showToast(res.reason || '开天失败', 'danger');
+    return res;
+  }
+  state.creatorWorld = res.world;
+  state.creatorSelectedRegionId = res.world.coreRegionId;
+  state.creatorSelectedInvaderId = null;
+  state.creatorLogTab = 'chronicle';
+  state.creatorReadyToExtract = false;
+  notify();
+  showToast(`已开辟「${res.world.name}」，封门演化正式启动！`, 'ok');
+  return res;
+}
+
+/** 造物主单步推进 1h（封门期演千年；开放/末劫期同步推进外敌，满时停在炼界按钮前由玩家亲手点开！） */
+export function stepCreatorClock(deltaHours = 1, syncBots = true) {
+  const w = state.creatorWorld;
+  if (!w || w.phase === 'extracted' || w.phase === 'plundered') return { ok: false };
+
+  const prevPhase = w.phase;
+  const targetHour = w.clockHour + deltaHours;
+
+  // 若即将抵达总时长，停在差 0.05h 处并点亮金色脉冲「立即炼界萃取！」按钮，绝不擅自跳过！
+  if (targetHour >= w.totalHours) {
+    const safeDelta = Math.max(0, Number((w.totalHours - 0.05 - w.clockHour).toFixed(3)));
+    if (safeDelta > 0) advanceWorldClock(w, state.creator, safeDelta);
+    if (syncBots && (w.phase === 'open' || w.phase === 'rush')) {
+      stepAllActiveBotsOnce(w, state.creator);
+    }
+    if (w.phase !== 'plundered' && w.phase !== 'extracted') {
+      state.creatorReadyToExtract = true;
+      showToast('世界倒计时已满！请点击底部金色【立即炼界萃取！】收割道果！', 'gold');
+    } else if (w.phase === 'plundered') {
+      openDrawer('extract-result', { world: w });
+    }
+    notify();
+    return { ok: true, readyToExtract: state.creatorReadyToExtract };
+  }
+
+  const r = advanceWorldClock(w, state.creator, deltaHours);
+  if (syncBots && (w.phase === 'open' || w.phase === 'rush')) {
+    stepAllActiveBotsOnce(w, state.creator);
+  }
+  if (prevPhase === 'sealing' && w.phase === 'open') {
+    showToast(`封门圆满（历 ${(w.currentYear / 10000).toFixed(1)} 万仙年），界门洞开！`, 'gold');
+  } else if (w.phase === 'plundered') {
+    openDrawer('extract-result', { world: w });
+  }
+  notify();
+  return r;
+}
+
+export function fastForwardToOpen() {
+  const w = state.creatorWorld;
+  if (!w || w.phase !== 'sealing') return;
+  const remain = Math.max(0, w.sealHours - w.clockHour);
+  if (remain > 0) advanceWorldClock(w, state.creator, remain);
+  notify();
+  showToast(`已一键演完 ${w.sealHours}h 封门期（历 ${(w.currentYear / 10000).toFixed(1)} 万仙年），界门洞开！`, 'gold');
+}
+
+export function triggerManualExtract() {
+  const w = state.creatorWorld;
+  if (!w || w.phase === 'extracted' || w.phase === 'plundered') return;
+  const res = extractWorld(w, state.creator);
+  if (res.ok) {
+    state.creatorReadyToExtract = false;
+    openDrawer('extract-result', { world: w, result: res.result, monumentEntry: res.monumentEntry });
+  } else {
+    showToast(res.reason || '炼界失败', 'warn');
+  }
+}
+
+export function spawnWaveOfBots(count = 5) {
+  const w = state.creatorWorld;
+  if (!w || w.phase !== 'open') {
+    showToast('仅在「界门洞开」期可放行域外客降临！', 'warn');
+    return 0;
+  }
+  let spawned = 0;
+  const baseIdx = w.explorers.length;
+  for (let i = 0; i < count; i++) {
+    const archId = SIM_EXPLORER_ARCHETYPE_IDS[(baseIdx + i) % SIM_EXPLORER_ARCHETYPE_IDS.length];
+    const cfg = buildSimBotConfig(archId, baseIdx + i, `${w.seed}|wave|${baseIdx + i}`);
+    const r = enterWorldAsInvader(w, cfg);
+    if (r.ok) spawned += 1;
+  }
+  if (spawned > 0) {
+    const firstActive = w.explorers.find((e) => e.status === 'active');
+    if (firstActive && !state.creatorSelectedInvaderId) {
+      state.creatorSelectedInvaderId = firstActive.id;
+    }
+    showToast(`已有 ${spawned} 名域外降临者踏入「${w.name}」，可点选疆域施展天道权柄！`, 'ok');
+  }
+  notify();
+  return spawned;
+}
+
+/** 6 域最短路径下一跳（纯公开邻接图） */
+function nextHop(fromId, toId) {
+  if (!fromId || !toId || fromId === toId) return null;
+  const cur = REGION_BY_ID[fromId];
+  if (!cur) return null;
+  if (cur.neighbors.includes(toId)) return toId;
+  const seen = [fromId];
+  const q = cur.neighbors.map((nb) => ({ id: nb, hop: nb }));
+  while (q.length > 0) {
+    const node = q.shift();
+    if (node.id === toId) return node.hop;
+    if (seen.includes(node.id)) continue;
+    seen.push(node.id);
+    for (const nx of REGION_BY_ID[node.id]?.neighbors || []) {
+      if (!seen.includes(nx)) q.push({ id: nx, hop: node.hop });
+    }
+  }
+  return cur.neighbors[0] || null;
+}
+
+/** 推进单名外敌机器人 1 步（严格只读 getInvaderView 公开视图，绝不偷看！） */
+function stepSingleBot(world, creator, exp) {
+  if (!exp || exp.status !== 'active' || world.phase === 'extracted' || world.phase === 'plundered') return false;
+  // 不自动代打真人玩家自己的分神！
+  if (exp.archetype === 'manual_player') return false;
+
+  const rng = createRng(`${world.seed}|botstep|${exp.id}|${exp.steps}`);
+  const archId = exp.archetype;
+
+  if (exp.pendingTribulation) {
+    let resp = 'hold';
+    if (archId === 'ranger_broker') resp = 'dodge';
+    else if (archId === 'detective_raider' || archId === 'stealth_assassin') {
+      resp = exp.hpPct < 0.7 ? 'dodge' : (rng() < 0.38 ? 'temper' : 'hold');
+    } else {
+      resp = rng() < 0.65 ? 'temper' : 'hold';
+    }
+    resolveInvaderTribulation(world, creator, exp.id, resp);
+    return true;
+  }
+
+  const view = getInvaderView(world, exp.id);
+  if (!view || view.explorer.status !== 'active') return false;
+  const me = view.explorer;
+  const reg = view.currentRegion;
+
+  if (me.stepsLeft <= 0) {
+    if (!me.isRanger && me.confirmedCoreRegionId === reg.id && me.hpPct >= 0.45) {
+      assaultWorldCore(world, creator, me.id);
+    } else {
+      retreatFromWorld(world, creator, me.id);
+    }
+    return true;
+  }
+
+  // 游侠摸宝卖情报
+  if (archId === 'ranger_broker') {
+    if (me.confirmedCoreRegionId) postWorldIntel(world, me.id, 'core_region');
+    for (const lid of me.knownDarkLaws) {
+      postWorldIntel(world, me.id, `law:${lid}`);
+      if (!me.brokenWorldLaws.includes(lid)) breakDarkLaw(world, me.id, lid);
+    }
+    if (me.hpPct < 0.35 || me.steps >= 7) {
+      retreatFromWorld(world, creator, me.id);
+      return true;
+    }
+    const roamed = me.heardRumors.filter((r) => r.regionId === reg.id).length;
+    if (reg.specialtyLeft > 0 || roamed === 0) {
+      roamAndInvestigate(world, creator, me.id, { takeTreasure: true });
+    } else {
+      const nx = view.mapRegions.find((r) => r.isReachable && !r.visited) || view.mapRegions.find((r) => r.isReachable);
+      if (nx) travelRegion(world, creator, me.id, nx.id);
+      else retreatFromWorld(world, creator, me.id);
+    }
+    return true;
+  }
+
+  // 推理 / 刺客
+  if (archId === 'detective_raider' || archId === 'stealth_assassin') {
+    const buy = view.intelMarket.find((m) => m.sellerId !== me.id && !m.boughtByMe && !m.alreadyKnown);
+    if (buy) buyWorldIntel(world, me.id, buy.id);
+    for (const lid of me.knownDarkLaws) {
+      if (!me.brokenWorldLaws.includes(lid)) breakDarkLaw(world, me.id, lid);
+    }
+    if (me.hpPct < 0.60 && (me.brokenWorldLaws.includes('ni_dan') || (!me.knownDarkLaws.includes('ni_dan') && me.pills > 0))) {
+      takePill(world, creator, me.id);
+      return true;
+    }
+    if (!me.confirmedCoreRegionId) {
+      const localHeard = me.heardRumors.filter((r) => r.regionId === reg.id).length;
+      if (localHeard === 0) {
+        roamAndInvestigate(world, creator, me.id, { takeTreasure: !me.knownDarkLaws.includes('tan_lan') });
+        return true;
+      }
+      if (reg.localNpcs.length > 0 && rng() < 0.55) {
+        interactSectOrNpc(world, creator, me.id, { subAction: 'talk_npc', npcId: reg.localNpcs[0].id });
+        return true;
+      }
+      const unv = view.mapRegions.find((r) => r.isReachable && !r.visited) || view.mapRegions.find((r) => r.isReachable);
+      if (unv) travelRegion(world, creator, me.id, unv.id);
+      return true;
+    }
+    if (!me.joinedSectId && reg.localSects.length > 0 && me.steps <= 6) {
+      interactSectOrNpc(world, creator, me.id, { subAction: 'join_sect', sectId: reg.localSects[0].id });
+      return true;
+    }
+    if (me.lifeStage < 4 && me.stepsLeft >= 4 && me.age < me.maxAge - 30) {
+      cultivate(world, creator, me.id);
+      return true;
+    }
+    if (reg.id !== me.confirmedCoreRegionId) {
+      const hop = nextHop(reg.id, me.confirmedCoreRegionId);
+      if (hop) travelRegion(world, creator, me.id, hop);
+      return true;
+    }
+    const elder = reg.localNpcs.find((n) => n.isPeakElder);
+    if (elder && me.hpPct >= 0.78 && me.stepsLeft >= 4) {
+      interactSectOrNpc(world, creator, me.id, { subAction: 'fight_npc', npcId: elder.id });
+      return true;
+    }
+    assaultWorldCore(world, creator, me.id);
+    return true;
+  }
+
+  // 无脑莽夫 & 贪财摸宝客
+  if (me.hpPct < 0.80 && me.pills > 0) {
+    takePill(world, creator, me.id);
+    return true;
+  }
+  if (archId === 'greedy_looter' && reg.specialtyLeft > 0 && me.steps < 8) {
+    roamAndInvestigate(world, creator, me.id, { takeTreasure: true });
+    return true;
+  }
+  if (!me.joinedSectId && reg.localSects.length > 0 && me.steps <= 3) {
+    interactSectOrNpc(world, creator, me.id, { subAction: 'join_sect', sectId: reg.localSects[0].id });
+    return true;
+  }
+  if (me.lifeStage < 2 && me.steps <= 5) {
+    cultivate(world, creator, me.id);
+    return true;
+  }
+  if (me.confirmedCoreRegionId === reg.id || (me.steps >= 7 && rng() < 0.4)) {
+    assaultWorldCore(world, creator, me.id);
+    return true;
+  }
+  if (reg.localNpcs.length > 0 && rng() < 0.45) {
+    interactSectOrNpc(world, creator, me.id, { subAction: 'fight_npc', npcId: reg.localNpcs[0].id });
+    return true;
+  }
+  const nx = view.mapRegions.find((r) => r.isReachable && !r.visited) || view.mapRegions.find((r) => r.isReachable);
+  if (nx) travelRegion(world, creator, me.id, nx.id);
+  else assaultWorldCore(world, creator, me.id);
+  return true;
+}
+
+export function stepAllActiveBotsOnce(world, creator) {
+  let moved = 0;
+  for (const exp of [...world.explorers]) {
+    if (world.phase === 'extracted' || world.phase === 'plundered') break;
+    if (exp.status === 'active' && exp.archetype !== 'manual_player') {
+      if (stepSingleBot(world, creator, exp)) moved += 1;
+    }
+  }
+  return moved;
+}
+
+export function stepCreatorBotsAction() {
+  const w = state.creatorWorld;
+  if (!w || (w.phase !== 'open' && w.phase !== 'rush')) return;
+  const moved = stepAllActiveBotsOnce(w, state.creator);
+  if (w.phase === 'plundered') {
+    openDrawer('extract-result', { world: w });
+  } else if (moved === 0) {
+    showToast('当前暂无存活的域外客，可先点【投放 5 名域外客】或推进时钟。', 'info');
+  } else {
+    showToast(`已推演 ${moved} 名域外客行动 1 步，山河局势已更新！`, 'info');
+  }
+  notify();
+}
+
+export function startNewCreatorCycle() {
+  state.creatorWorld = null;
+  state.creatorReadyToExtract = false;
+  state.creatorSelectedInvaderId = null;
+  state.drawer = null;
+  randomizeWorldName();
+}
+
 export async function loadSimReport() {
-  if (STATE.simReport) return STATE.simReport;
   try {
     const url = new URL('../../sim-report.json', import.meta.url);
     const res = await fetch(url);
-    if (res.ok) {
-      STATE.simReport = await res.json();
-      notify(false);
-    }
+    if (!res.ok) return;
+    state.simReport = await res.json();
+    notify();
   } catch { /* ignore */ }
-  return STATE.simReport;
 }
 
-/** 清空残留 Toast */
-export function clearToasts() {
-  const stack = document.getElementById('toast-stack');
-  if (stack) stack.innerHTML = '';
+export function fmtYearShort(y) {
+  const n = Math.round(Number(y) || 0);
+  if (n >= 10000) return `${(n / 10000).toFixed(1)}万仙年`;
+  return `${n.toLocaleString('zh-CN')}仙年`;
 }
 
-/** Toast 轻量浮条（同一时刻只留最新 1 条，绝不遮挡沙盘！） */
-export function showToast(msg, duration = 1800) {
-  const stack = document.getElementById('toast-stack');
-  if (!stack) return;
-  stack.innerHTML = '';
-  const el = document.createElement('div');
-  el.className = 'toast-item';
-  el.textContent = msg;
-  stack.appendChild(el);
-  setTimeout(() => {
-    el.style.opacity = '0';
-    el.style.transition = 'opacity 0.22s';
-    setTimeout(() => el.remove(), 230);
-  }, duration);
+export function escHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
-
-/** 快捷格式化亿数 */
-export function fmtYi(val) {
-  const n = Number(val) || 0;
-  return `${n.toFixed(n >= 10 ? 1 : 2)}亿`;
-}
-
-export function fmtYears(years) {
-  const y = Number(years) || 0;
-  return y >= 10000 ? `${(y / 10000).toFixed(1)}万仙年` : `${Math.round(y)}仙年`;
-}
-
-export {
-  BOARD_SIZE,
-  BOARD_CARDS,
-  BOARD_CARD_BY_ID,
-  BOARD_PRESETS,
-  BOARD_PRESET_IDS,
-  WORLD_TIERS,
-  INVEST_TIERS,
-  COMBAT_STYLES,
-  COMBAT_STYLE_BY_ID,
-  resolveTierInvest,
-  evaluateBoard,
-  cloneBoardGrid,
-  applyBoardPreset,
-  coordKey,
-  isEdgeCoord,
-  BOARD_EXPLORER_ARCHETYPE_IDS,
-  buildBoardBotConfig,
-  runBoardBotTurn,
-  createBoardWorld,
-  advanceBoardClock,
-  enterBoardWorld,
-  stepBoardTile,
-};

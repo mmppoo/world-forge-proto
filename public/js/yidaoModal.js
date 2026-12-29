@@ -1,216 +1,293 @@
 /**
- * 4 招手打弈道盘对战弹窗（public/js/yidaoModal.js）
- * - 4 格招序轨道（第 1、3 格初始明牌 + 战中真招自动翻开）
- * - 3 颗真气金珠 + 5 个武侠大白话拆招按钮
- * - 一键自动打完（调用内核 chooseAutoIntervention）
- * - 390px 竖屏对手名号完整换行绝不截断
+ * 透明逐回合 4 招弈道盘弹窗（public/js/yidaoModal.js）
+ *
+ * 100% 对齐《这仙我修定了》本体 x11-fight.css 与 ui-base.css 斗法手感：
+ * - 双方角色卡完整换行零截断，明确展示 气血 / 护盾 / 法力 / 真气 X/3（满3发绝杀）
+ * - 上下同时可视化【敌方 4 招轨道】与【我方 4 招轨道】，金框高亮本回合出招位
+ * - 逐回合推进（绝不跳过第 1 回合、绝不黑箱连跳）：5 个完全中性无误导高亮的拆招钮；
+ *   拆招归零后保留清晰【下一回合】与【一键自动打完】按钮 + 战后 3 行精准复盘！
  */
 
-import { INTERVENTIONS, QI_MAX, chooseAutoIntervention, createRng } from '../../src/engine/yidaoKernel.js';
+import { escHtml } from './state.js';
 
 let activeModal = null;
 
-function esc(s) {
-  return String(s ?? '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;');
-}
-
-export function openYidaoModal({ title = '弈道盘 · 4 招对决', session, onFinish, invertWinner = false }) {
-  const modal = document.getElementById('yidao-modal');
-  if (!modal || !session) return;
-
-  const firstStep = session.step();
-  activeModal = {
-    title,
-    session,
-    onFinish,
-    invertWinner,
-    current: firstStep,
-    autoRng: createRng(`${title}|auto|${Date.now()}`),
-  };
-
-  modal.hidden = false;
-  renderYidaoModal();
-}
-
-export function closeYidaoModal() {
-  const modal = document.getElementById('yidao-modal');
-  if (modal) {
-    modal.hidden = true;
-    modal.innerHTML = '';
+function renderQiPips(qi, maxQi = 3) {
+  const n = Math.max(0, Math.min(maxQi, Number(qi) || 0));
+  let pips = '';
+  for (let i = 0; i < maxQi; i++) {
+    pips += `<i class="qi-pip ${i < n ? 'is-on' : ''}"></i>`;
   }
-  activeModal = null;
+  return `
+    <span class="qi-gauge ${n >= maxQi ? 'is-full' : ''}">
+      ${pips}
+      <em>真气 ${n}/${maxQi}${n >= maxQi ? ' · 绝杀就绪!' : '（满3发绝杀）'}</em>
+    </span>
+  `;
 }
 
-function renderQiBeads(qi) {
-  const beads = [];
-  for (let i = 0; i < QI_MAX; i++) {
-    beads.push(`<span class="qi-bead ${i < qi ? 'lit' : ''}"></span>`);
-  }
-  return `<span class="qi-beads" title="真气 ${qi}/${QI_MAX}">${beads.join('')}</span>`;
+function renderFighterCard(sideLabel, name, lawName, styleName, stats, isEnemy = false) {
+  const hpPct = Math.max(0, Math.min(100, Math.round((stats.hp / Math.max(1, stats.maxHp)) * 100)));
+  const mpPct = Math.max(0, Math.min(100, Math.round((stats.mp / Math.max(1, stats.maxMp)) * 100)));
+  const shieldPct = Math.max(0, Math.min(100, Math.round((stats.shield / Math.max(1, stats.maxHp)) * 100)));
+
+  return `
+    <div class="yd-unit ${isEnemy ? 'is-foe' : 'is-me'}">
+      <div class="yd-unit-head">
+        <span class="yd-side-tag">${escHtml(sideLabel)}</span>
+        <b class="yd-unit-name">${escHtml(name)}</b>
+        <span class="yd-style-pill">${escHtml(lawName)} · ${escHtml(styleName || '')}</span>
+      </div>
+      <div class="yd-bars">
+        <div class="yd-bar-row">
+          <span class="yd-bar-lbl">气血</span>
+          <div class="yd-bar-track"><i class="yd-bar-fill is-hp" style="width:${hpPct}%"></i></div>
+          <span class="yd-bar-val">${stats.hp}/${stats.maxHp}</span>
+        </div>
+        <div class="yd-bar-row">
+          <span class="yd-bar-lbl">护盾</span>
+          <div class="yd-bar-track"><i class="yd-bar-fill is-sh" style="width:${shieldPct}%"></i></div>
+          <span class="yd-bar-val">${stats.shield}</span>
+        </div>
+        <div class="yd-bar-row">
+          <span class="yd-bar-lbl">法力</span>
+          <div class="yd-bar-track"><i class="yd-bar-fill is-mp" style="width:${mpPct}%"></i></div>
+          <span class="yd-bar-val">${stats.mp}/${stats.maxMp}</span>
+        </div>
+      </div>
+      <div class="yd-qi-row">${renderQiPips(stats.qi, stats.maxQi || 3)}</div>
+    </div>
+  `;
 }
 
-function renderYidaoModal() {
-  const modal = document.getElementById('yidao-modal');
-  if (!modal || !activeModal) return;
-
-  const { title, session, current } = activeModal;
-  const st = session.getState();
-  const A = st.A;
-  const B = st.B;
-  const aHpPct = Math.max(0, Math.round((A.hp / A.maxHp) * 100));
-  const bHpPct = Math.max(0, Math.round((B.hp / B.maxHp) * 100));
-  const aMpPct = Math.max(0, Math.round((A.mp / A.maxMp) * 100));
-  const bMpPct = Math.max(0, Math.round((B.mp / B.maxMp) * 100));
-
-  const isDone = Boolean(current?.finished);
-  const prompt = current?.prompt || null;
-
-  // 对手 4 格招序轨道
-  const scout = session.scoutDefender();
-  const slotsView = prompt?.foeSlotsView || scout.revealedSlots.map((x) => ({
-    index: x.index,
-    revealed: x.revealed,
-    moveName: x.move,
-  }));
-  const currentFoeSlot = prompt ? prompt.foeSlotPos : -1;
-
-  const orbitHtml = slotsView.map((s, idx) => `
-    <div class="orbit-slot ${currentFoeSlot === idx ? 'current' : ''} ${s.revealed ? '' : 'hidden-slot'}">
-      <div style="font-size:10px;color:var(--text-muted)">第${idx + 1}招</div>
-      <div style="font-weight:700;color:${s.revealed ? 'var(--text)' : 'var(--text-muted)'}">${esc(s.revealed ? s.moveName : '暗招未露')}</div>
+function renderDualTracks(prompt) {
+  const foeSlots = (prompt.foeSlotsView || []).map((s) => `
+    <div class="yd-slot ${s.revealed ? 'is-revealed' : 'is-hidden'} ${s.isCurrent ? 'is-now' : ''}">
+      <span class="yd-slot-idx">第${s.index + 1}招</span>
+      <b>${escHtml(s.revealed ? s.moveName : '暗招未露')}</b>
     </div>
   `).join('');
 
-  const recentLogs = (st.log || []).slice(-6).reverse().map((l) => `<div>· [第${l.round}合] ${esc(l.text)}</div>`).join('');
+  const mySlots = (prompt.mySlotsView || []).map((s) => `
+    <div class="yd-slot is-mine ${s.isCurrent ? 'is-now' : ''}">
+      <span class="yd-slot-idx">第${s.index + 1}招${s.cdLeft > 0 ? `·冷${s.cdLeft}` : ''}</span>
+      <b>${escHtml(s.moveName)}</b>
+    </div>
+  `).join('');
 
-  let actionAreaHtml = '';
-  if (isDone) {
-    const won = current.winner === 'A';
-    const reviewHtml = (current.review || []).map((line) => `<div>· ${esc(line)}</div>`).join('');
-    actionAreaHtml = `
-      <div class="settle-banner ${won ? '' : 'crimson'}">
-        <div class="settle-big">${won ? '斗法大胜！' : '力战惜败'}</div>
-        <div style="font-size:12px;color:var(--text-sub)">共激战 ${current.rounds} 回合 · 拆招得手 ${current.A.countersWon} 次</div>
+  const planNote = prompt.myPlannedMove
+    ? (prompt.myPlannedMove.isSig
+        ? `本合将发三气绝杀：【${prompt.myPlannedMove.moveName}】！`
+        : prompt.myPlannedMove.fromTactic
+          ? `临机变招：【${prompt.myPlannedMove.moveName}】（${prompt.myPlannedMove.fromTactic}）`
+          : `本合我方按序出招：【${prompt.myPlannedMove.moveName}】`)
+    : '';
+
+  return `
+    <div class="yd-tracks">
+      <div class="yd-track-block">
+        <div class="yd-track-head">
+          <span>【敌方 4 招轨道】</span>
+          <small>1/3 初始明牌 · 暗招打出后自动翻开</small>
+        </div>
+        <div class="yd-slot-grid">${foeSlots}</div>
       </div>
-      <div class="formula-box">${reviewHtml}</div>
-    `;
-  } else if (prompt) {
-    const btnConfigs = [
-      { id: 'keep', label: '照原招打', desc: '省下拆招机会', span2: true },
-      { id: 'counter_guard', label: '硬挡减伤', desc: '克蓄力重手 · +1真气' },
-      { id: 'counter_break', label: '破盾强拆', desc: '克凝盾守势 · +1真气' },
-      { id: 'counter_step', label: '身法闪避', desc: '克控制暗算 · +1真气' },
-      { id: 'counter_interrupt', label: '抢招打断', desc: '克回血/重招 · +1真气' },
-    ];
-    actionAreaHtml = `
-      <div class="tell-scroll">
-        <div style="font-size:11px;color:var(--crimson);font-weight:700;margin-bottom:3px">第 ${prompt.round} 回合 · 敌方前兆（剩余拆招 ${prompt.interventionsLeft} 次）</div>
-        <div>${esc(prompt.tell || '对方气机内敛，正待出招！')}</div>
+      <div class="yd-track-block">
+        <div class="yd-track-head">
+          <span>【我方 4 招轨道】</span>
+          <small>${escHtml(planNote)}</small>
+        </div>
+        <div class="yd-slot-grid">${mySlots}</div>
       </div>
-      <div class="counter-grid">
-        ${btnConfigs.map((b) => `
-          <button type="button" class="counter-btn ${b.span2 ? 'span-2' : ''}" data-yidao-choice="${b.id}">
-            <strong>${b.label}</strong>
-            <span>${b.desc}</span>
-          </button>
-        `).join('')}
-      </div>
-    `;
+    </div>
+  `;
+}
+
+function renderModal() {
+  const host = document.getElementById('yidao-modal');
+  if (!host) return;
+  if (!activeModal) {
+    host.hidden = true;
+    host.innerHTML = '';
+    return;
   }
 
-  const footHtml = isDone
-    ? `<button type="button" class="main-btn gold" data-yidao-act="commit-close">收剑定局 · 结算战果</button>`
-    : `<button type="button" class="main-btn" data-yidao-act="auto-finish">一键自动打完（内核盲推）</button>`;
+  host.hidden = false;
+  const { title, subtitle, result, stepOut, session } = activeModal;
+  const stateSnap = session.getState();
 
-  modal.innerHTML = `
-    <div class="modal-sheet wide">
+  // ---------------- 战后复盘与定局 ----------------
+  if (result && result.finished) {
+    const winA = result.winner === 'A';
+    const reviewHtml = (result.review || []).map((line) => `<li>${escHtml(line)}</li>`).join('');
+    const logRows = (result.log || []).slice(-10).map((entry) => `
+      <div class="yd-log-item ${entry.kind === 'dark_law' ? 'is-law' : ''}">
+        <span class="yd-log-r">合${entry.round}</span>
+        <span>${escHtml(entry.text)}</span>
+      </div>
+    `).join('');
+
+    host.innerHTML = `
+      <div class="modal-box yidao-box">
+        <div class="modal-head">
+          <div>
+            <h3>${escHtml(title || '弈道盘 · 斗法定局')}</h3>
+            <small>${escHtml(subtitle || '')}</small>
+          </div>
+          <span class="yd-res-badge ${winA ? 'is-win' : 'is-lose'}">${winA ? '大获全胜' : '惜败收手'} · 共 ${result.rounds} 合</span>
+        </div>
+
+        <div class="modal-body yidao-body">
+          <div class="x11f-cmp">
+            <div>
+              <span>我方 · ${escHtml(result.A.name)}</span>
+              <strong>${result.A.dealt.toLocaleString('zh-CN')} 伤</strong>
+              <small>余血 ${Math.round(result.A.hpPct * 100)}% · 拆招胜 ${result.A.countersWon} 次</small>
+            </div>
+            <span class="x11f-vs">对决</span>
+            <div>
+              <span>敌方 · ${escHtml(result.B.name)}</span>
+              <strong>${result.B.dealt.toLocaleString('zh-CN')} 伤</strong>
+              <small>余血 ${Math.round(result.B.hpPct * 100)}% · 暗招得手 ${result.B.feintsTriggered} 次</small>
+            </div>
+          </div>
+
+          <div class="x11f-why ${winA ? 'is-win' : ''}">
+            <h4>三行精准复盘</h4>
+            <ul>${reviewHtml}</ul>
+          </div>
+
+          <details class="yd-log-details" open>
+            <summary>交锋战报（最近 ${Math.min(10, (result.log || []).length)} 条）</summary>
+            <div class="yd-log-list">${logRows}</div>
+          </details>
+        </div>
+
+        <div class="modal-foot">
+          <button type="button" class="btn btn-primary full-w" data-yidao-act="commit-close">收剑定局</button>
+        </div>
+      </div>
+    `;
+
+    host.querySelector('[data-yidao-act="commit-close"]')?.addEventListener('click', () => {
+      const cb = activeModal?.onComplete;
+      const fin = activeModal?.result;
+      activeModal = null;
+      renderModal();
+      if (cb && fin) cb(fin);
+    });
+    return;
+  }
+
+  // ---------------- 逐回合透明交锋中 ----------------
+  const prompt = stepOut?.prompt || stateSnap.prompt;
+  const lastLog = stepOut?.lastRoundLog || stateSnap.lastRoundLog || [];
+  const allLog = stateSnap.log || [];
+  const hasInterv = prompt && prompt.interventionsLeft > 0 && prompt.canIntervene;
+
+  const counterBtns = [
+    { id: 'keep', label: '照原招打', sub: '省拆招 · 照序出手' },
+    { id: 'counter_guard', label: '硬挡减伤', sub: '克重击 · 立盾+真气' },
+    { id: 'counter_break', label: '破盾强拆', sub: '克起盾 · 碎盾+真气' },
+    { id: 'counter_step', label: '身法闪避', sub: '克控制 · 免控+真气' },
+    { id: 'counter_interrupt', label: '抢招打断', sub: '克回血/蓄力 · 破绽' },
+  ];
+
+  const recentEntries = (lastLog.length > 0 ? lastLog : allLog.slice(-4)).map((entry) => `
+    <div class="yd-log-item ${entry.kind === 'dark_law' ? 'is-law' : ''}">
+      <span class="yd-log-r">合${entry.round}</span>
+      <span>${escHtml(entry.text)}</span>
+    </div>
+  `).join('');
+
+  host.innerHTML = `
+    <div class="modal-box yidao-box">
       <div class="modal-head">
-        <div class="modal-title">${esc(title)}</div>
-        <div style="font-size:11px;color:var(--text-sub)">第 ${st.round} 合</div>
-      </div>
-      <div class="modal-body">
-        <div class="yidao-fighters">
-          <div class="yf-card">
-            <div class="yf-name">${esc(A.name)}</div>
-            <div class="yf-bar-track"><div class="yf-bar-hp" style="width:${aHpPct}%"></div></div>
-            <div class="yf-bar-track" style="height:4px"><div class="yf-bar-mp" style="width:${aMpPct}%"></div></div>
-            <div class="yf-meta">
-              <span>血 ${aHpPct}%${A.shield > 0 ? ` · 盾${Math.round((A.shield / A.maxHp) * 100)}%` : ''}</span>
-              ${renderQiBeads(A.qi)}
-            </div>
-          </div>
-          <div class="yf-card enemy">
-            <div class="yf-name">${esc(B.name)}</div>
-            <div class="yf-bar-track"><div class="yf-bar-hp" style="width:${bHpPct}%"></div></div>
-            <div class="yf-bar-track" style="height:4px"><div class="yf-bar-mp" style="width:${bMpPct}%"></div></div>
-            <div class="yf-meta">
-              <span>血 ${bHpPct}%${B.shield > 0 ? ` · 盾${Math.round((B.shield / B.maxHp) * 100)}%` : ''}</span>
-              ${renderQiBeads(B.qi)}
-            </div>
-          </div>
-        </div>
-
         <div>
-          <div style="font-size:11px;color:var(--text-sub);margin-bottom:4px">对手 4 招轨道（第 1、3 招明牌 · 暗招打出后翻开）</div>
-          <div class="slot-orbit">${orbitHtml}</div>
+          <h3>${escHtml(title || '弈道盘 · 逐合斗法')}</h3>
+          <small>${escHtml(subtitle || '四招轮转 · 看前兆拆招 · 满三真气发绝杀')}</small>
+        </div>
+        <span class="yd-round-pill">第 ${prompt.round} / ${prompt.maxRounds} 合</span>
+      </div>
+
+      <div class="modal-body yidao-body">
+        <div class="yd-units-grid">
+          ${renderFighterCard('敌方', prompt.foeName, prompt.foeLawName, prompt.foeStyleName, prompt.foeStats, true)}
+          ${renderFighterCard('我方', prompt.myName, prompt.myLawName, prompt.myStyleName, prompt.myStats, false)}
         </div>
 
-        ${actionAreaHtml}
+        ${renderDualTracks(prompt)}
 
-        ${recentLogs ? `<div class="battle-log-box">${recentLogs}</div>` : ''}
+        <div class="combat-intent yd-tell-box">
+          <div class="yd-tell-head">
+            <b>敌方本合架势前兆</b>
+            <span>剩余拆招机缘：<b>${prompt.interventionsLeft}</b> 次</span>
+          </div>
+          <p class="yd-tell-text">${escHtml(prompt.tell)}</p>
+        </div>
+
+        ${hasInterv ? `
+          <div class="yd-counter-grid" aria-label="临场拆招选择">
+            ${counterBtns.map((b) => `
+              <button type="button" class="yd-choice-btn" data-yidao-choice="${b.id}">
+                <span class="label">${b.label}</span>
+                <span class="hint">${b.sub}</span>
+              </button>
+            `).join('')}
+          </div>
+        ` : `
+          <div class="yd-no-interv-bar">
+            <button type="button" class="btn btn-primary" data-yidao-choice="keep">下一回合（照原招打）</button>
+          </div>
+        `}
+
+        <div class="yd-log-box">
+          <div class="yd-log-head">
+            <span>交锋实录</span>
+            <small>累计 ${allLog.length} 条</small>
+          </div>
+          <div class="yd-log-list">
+            ${recentEntries || '<div class="yd-log-empty">首合交锋尚未落地，请先观敌架势定策！</div>'}
+          </div>
+        </div>
       </div>
-      <div class="modal-foot">${footHtml}</div>
+
+      <div class="modal-foot yd-foot-row">
+        <button type="button" class="btn btn-sm" data-yidao-act="auto-finish">一键自动打完</button>
+      </div>
     </div>
   `;
 
-  modal.querySelectorAll('[data-yidao-choice]').forEach((btn) => {
+  host.querySelectorAll('[data-yidao-choice]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      if (!activeModal || activeModal.current?.finished) return;
       const choice = btn.getAttribute('data-yidao-choice');
-      activeModal.current = activeModal.session.decide(choice);
-      renderYidaoModal();
+      const out = activeModal.session.decide(choice);
+      if (out.finished) activeModal.result = out;
+      else activeModal.stepOut = out;
+      renderModal();
     });
   });
 
-  const autoBtn = modal.querySelector('[data-yidao-act="auto-finish"]');
-  if (autoBtn) {
-    autoBtn.addEventListener('click', () => {
-      if (!activeModal) return;
-      let res = activeModal.current;
-      let guard = 60;
-      while (res && !res.finished && guard-- > 0) {
-        const autoChoice = res.prompt
-          ? chooseAutoIntervention(res.prompt, 0.78, activeModal.autoRng)
-          : 'keep';
-        res = activeModal.session.decide(autoChoice);
-      }
-      activeModal.current = res;
-      renderYidaoModal();
-    });
-  }
+  host.querySelector('[data-yidao-act="auto-finish"]')?.addEventListener('click', () => {
+    const out = activeModal.session.autoFinish();
+    activeModal.result = out;
+    renderModal();
+  });
+}
 
-  const commitBtn = modal.querySelector('[data-yidao-act="commit-close"]');
-  if (commitBtn) {
-    commitBtn.addEventListener('click', () => {
-      const done = activeModal?.current;
-      const cb = activeModal?.onFinish;
-      const invert = activeModal?.invertWinner;
-      closeYidaoModal();
-      if (cb && done) {
-        if (invert) {
-          cb({
-            ...done,
-            winner: done.winner === 'A' ? 'B' : 'A',
-            A: done.B,
-            B: done.A,
-          });
-        } else {
-          cb(done);
-        }
-      }
-    });
-  }
+export function openYidaoBattleModal({ session, title, subtitle, onComplete }) {
+  const firstOut = session.step();
+  activeModal = {
+    session,
+    title,
+    subtitle,
+    onComplete,
+    stepOut: firstOut.finished ? null : firstOut,
+    result: firstOut.finished ? firstOut : null,
+  };
+  renderModal();
+}
+
+export function isYidaoModalOpen() {
+  return Boolean(activeModal);
 }
