@@ -187,7 +187,11 @@ function computeShellContext(st) {
   const xpRatio = exp.xp / Math.max(1, exp.xpToNext);
   const stepRatio = exp.stepsLeft / Math.max(1, exp.maxSteps);
   const remHours = Math.max(0, world.openEndHour - world.clockHour).toFixed(1);
-  const hasMarketAlert = (view.intelMarket.length > 0) || (reg.deadPredecessors.length > 0) || (exp.knownDarkLaws.length > exp.brokenWorldLaws.length);
+  const hasMarketAlert = exp.status === 'active' && (
+    view.intelMarket.some((it) => !it.sold && it.sellerId !== exp.id) ||
+    (reg.deadPredecessors.length > 0) ||
+    (exp.knownDarkLaws.length > exp.brokenWorldLaws.length)
+  );
 
   const regShort = REGION_BY_ID[reg.id]?.shortName || reg.shortName || reg.name || '';
   return {
