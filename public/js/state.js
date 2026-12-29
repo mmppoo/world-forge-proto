@@ -51,9 +51,9 @@ import { createRng, hashStr } from '../../src/engine/yidaoKernel.js';
 const STORAGE_KEY = 'wd_world_sim_v5_state';
 
 export const UI_THEMES = Object.freeze([
-  { id: 'a', name: '玄墨', desc: '玄墨金 · 深墨古金' },
-  { id: 'b', name: '宣纸', desc: '宣纸卷 · 素纸朱砂' },
-  { id: 'c', name: '玉简', desc: '玉简青 · 青铜琥珀' },
+  { id: 'a', name: '玄金', desc: '玄金 · 深墨古金' },
+  { id: 'b', name: '宣纸', desc: '宣纸 · 檀木素卷' },
+  { id: 'c', name: '青铜', desc: '青铜 · 玉简琥珀' },
 ]);
 
 const RANDOM_WORLD_NAMES = [
@@ -156,8 +156,10 @@ function createInitialState() {
     creatorWorld: null,
     creatorSelectedRegionId: 'zhongzhou',
     creatorSelectedInvaderId: null,
-    creatorLogTab: 'chronicle', // 'chronicle' | 'npcs' | 'invaders'
+    creatorTab: 'sim', // 'sim' | 'people' | 'invaders' | 'chronicle'
+    creatorLogTab: 'chronicle', // 兼容旧引用
     creatorReadyToExtract: false,
+    sceneFolded: false,
     foreignWorlds,
     explorerSelectedWorldId: foreignWorlds[0]?.world?.id || null,
     explorerTokenMode: 'raider', // 'raider' | 'ranger'
@@ -168,9 +170,9 @@ function createInitialState() {
       feintTell: invaderStyle.defaultFeintTell,
     },
     activeExplorerRun: null, // { worldId, invaderId, isOwnWorld }
-    explorerTab: 'log', // 'log' | 'locals' | 'map'
+    explorerTab: 'cultivate', // 'cultivate' | 'sect' | 'map' | 'market'
     expandedNpcId: null,
-    drawer: null, // null | { kind: 'assets'|'codex'|'avatar'|'confirm-reset'|'extract-result', payload? }
+    drawer: null, // null | { kind: 'assets'|'codex'|'menu'|'avatar'|'confirm-reset'|'extract-result', payload? }
     codexTab: 'laws', // 'laws' | 'ecology' | 'guide' | 'verify'
     simReport: null,
     liveSimSummary: null,
@@ -341,6 +343,26 @@ export function setTheme(themeId) {
   notify();
 }
 
+export function setCreatorTab(tab) {
+  if (!['sim', 'people', 'invaders', 'chronicle'].includes(tab)) return;
+  state.creatorTab = tab;
+  notify();
+  scrollToTopInstant();
+}
+
+export function setExplorerTab(tab) {
+  const mapped = tab === 'log' ? 'cultivate' : tab === 'locals' ? 'sect' : tab;
+  if (!['cultivate', 'sect', 'map', 'market'].includes(mapped)) return;
+  state.explorerTab = mapped;
+  notify();
+  scrollToTopInstant();
+}
+
+export function toggleSceneFolded() {
+  state.sceneFolded = !state.sceneFolded;
+  notify();
+}
+
 export function openDrawer(kind, payload = null) {
   state.drawer = { kind, payload };
   notify();
@@ -503,6 +525,7 @@ export function launchCreatorWorld() {
   state.creatorWorld = res.world;
   state.creatorSelectedRegionId = res.world.coreRegionId;
   state.creatorSelectedInvaderId = null;
+  state.creatorTab = 'sim';
   state.creatorLogTab = 'chronicle';
   state.creatorReadyToExtract = false;
   notify();

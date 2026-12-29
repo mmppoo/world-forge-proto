@@ -1,16 +1,35 @@
 /**
- * 透明逐回合 4 招弈道盘弹窗（public/js/yidaoModal.js）
+ * 16-bit 像素斗法舞台 + 透明逐回合 4 招弈道盘弹窗（public/js/yidaoModal.js）
  *
- * 100% 对齐《这仙我修定了》本体 x11-fight.css 与 ui-base.css 斗法手感：
- * - 双方角色卡完整换行零截断，明确展示 气血 / 护盾 / 法力 / 真气 X/3（满3发绝杀）
- * - 上下同时可视化【敌方 4 招轨道】与【我方 4 招轨道】，金框高亮本回合出招位
- * - 逐回合推进（绝不跳过第 1 回合、绝不黑箱连跳）：5 个完全中性无误导高亮的拆招钮；
- *   拆招归零后保留清晰【下一回合】与【一键自动打完】按钮 + 战后 3 行精准复盘！
+ * 直接对标本体 `04-万道偷天牒-像素斗法无缝融入.png`：
+ * - 上半屏：16-bit 星穹古阵像素斗法舞台（左右持剑像素小人交锋 + 剑光/碧盾/紫霄天雷实时特效）
+ * - 敌我双像素分格血/盾/蓝条 + 16×16 像素小人头像 + 真气 3 珠
+ * - 敌我双 4 招玉牌轨道（金框亮起本合出招位）
+ * - 敌方本合架势前兆条（深框高对比）
+ * - 2×2 带 16×16 像素图标的本体拆招网格 + 照原招打（5 枚中性无误导按钮）
+ * - 拆招归零后清晰「下一回合」「一键自动打完」+ 战后三行精准复盘
  */
 
 import { escHtml } from './state.js';
+import {
+  iconHtml,
+  renderPixelAvatar,
+  drawBattleStage,
+  mountPixelCanvas,
+  unmountPixelCanvas,
+} from './pixelArt.js';
 
 let activeModal = null;
+
+function renderSegStrip(ratio, toneCls, segs = 10) {
+  const c = Math.max(0, Math.min(1, Number(ratio) || 0));
+  const lit = c > 0 ? Math.max(1, Math.round(c * segs)) : 0;
+  let out = '';
+  for (let i = 0; i < segs; i++) {
+    out += `<i class="seg-cell ${i < lit ? `is-on ${toneCls}` : ''}"></i>`;
+  }
+  return `<div class="mhud-seg-track is-thin">${out}</div>`;
+}
 
 function renderQiPips(qi, maxQi = 3) {
   const n = Math.max(0, Math.min(maxQi, Number(qi) || 0));
@@ -21,37 +40,42 @@ function renderQiPips(qi, maxQi = 3) {
   return `
     <span class="qi-gauge ${n >= maxQi ? 'is-full' : ''}">
       ${pips}
-      <em>真气 ${n}/${maxQi}${n >= maxQi ? ' · 绝杀就绪!' : '（满3发绝杀）'}</em>
+      <em>真气 ${n}/${maxQi}${n >= maxQi ? ' · 绝杀就绪' : ''}</em>
     </span>
   `;
 }
 
-function renderFighterCard(sideLabel, name, lawName, styleName, stats, isEnemy = false) {
-  const hpPct = Math.max(0, Math.min(100, Math.round((stats.hp / Math.max(1, stats.maxHp)) * 100)));
-  const mpPct = Math.max(0, Math.min(100, Math.round((stats.mp / Math.max(1, stats.maxMp)) * 100)));
-  const shieldPct = Math.max(0, Math.min(100, Math.round((stats.shield / Math.max(1, stats.maxHp)) * 100)));
+function renderFighterCard(sideLabel, name, lawName, styleName, stats, isEnemy = false, foeIsElder = false) {
+  const hpRatio = stats.hp / Math.max(1, stats.maxHp);
+  const mpRatio = stats.mp / Math.max(1, stats.maxMp);
+  const shRatio = stats.shield / Math.max(1, stats.maxHp);
 
   return `
     <div class="yd-unit ${isEnemy ? 'is-foe' : 'is-me'}">
       <div class="yd-unit-head">
-        <span class="yd-side-tag">${escHtml(sideLabel)}</span>
-        <b class="yd-unit-name">${escHtml(name)}</b>
-        <span class="yd-style-pill">${escHtml(lawName)} · ${escHtml(styleName || '')}</span>
+        <div class="yd-av">${renderPixelAvatar(name, isEnemy ? { isPeakElder: foeIsElder, isDemon: !foeIsElder } : { isPlayer: true })}</div>
+        <div class="yd-u-meta">
+          <div class="yd-u-top">
+            <span class="yd-side-tag">${escHtml(sideLabel)}</span>
+            <b class="yd-unit-name">${escHtml(name)}</b>
+          </div>
+          <span class="yd-style-pill">${escHtml(lawName)} · ${escHtml(styleName || '')}</span>
+        </div>
       </div>
       <div class="yd-bars">
         <div class="yd-bar-row">
-          <span class="yd-bar-lbl">气血</span>
-          <div class="yd-bar-track"><i class="yd-bar-fill is-hp" style="width:${hpPct}%"></i></div>
+          <span class="yd-bar-lbl">血</span>
+          ${renderSegStrip(hpRatio, 'is-hp', 10)}
           <span class="yd-bar-val">${stats.hp}/${stats.maxHp}</span>
         </div>
         <div class="yd-bar-row">
-          <span class="yd-bar-lbl">护盾</span>
-          <div class="yd-bar-track"><i class="yd-bar-fill is-sh" style="width:${shieldPct}%"></i></div>
+          <span class="yd-bar-lbl">盾</span>
+          ${renderSegStrip(shRatio, 'is-qi', 10)}
           <span class="yd-bar-val">${stats.shield}</span>
         </div>
         <div class="yd-bar-row">
-          <span class="yd-bar-lbl">法力</span>
-          <div class="yd-bar-track"><i class="yd-bar-fill is-mp" style="width:${mpPct}%"></i></div>
+          <span class="yd-bar-lbl">法</span>
+          ${renderSegStrip(mpRatio, 'is-mp', 10)}
           <span class="yd-bar-val">${stats.mp}/${stats.maxMp}</span>
         </div>
       </div>
@@ -79,22 +103,22 @@ function renderDualTracks(prompt) {
     ? (prompt.myPlannedMove.isSig
         ? `本合将发三气绝杀：【${prompt.myPlannedMove.moveName}】！`
         : prompt.myPlannedMove.fromTactic
-          ? `临机变招：【${prompt.myPlannedMove.moveName}】（${prompt.myPlannedMove.fromTactic}）`
-          : `本合我方按序出招：【${prompt.myPlannedMove.moveName}】`)
+          ? `临机变招：【${prompt.myPlannedMove.moveName}】`
+          : `按序出招：【${prompt.myPlannedMove.moveName}】`)
     : '';
 
   return `
     <div class="yd-tracks">
       <div class="yd-track-block">
         <div class="yd-track-head">
-          <span>【敌方 4 招轨道】</span>
-          <small>1/3 初始明牌 · 暗招打出后自动翻开</small>
+          <span>敌方 4 招轨道</span>
+          <small>1/3 明牌 · 暗招打出即翻</small>
         </div>
         <div class="yd-slot-grid">${foeSlots}</div>
       </div>
       <div class="yd-track-block">
         <div class="yd-track-head">
-          <span>【我方 4 招轨道】</span>
+          <span>我方 4 招轨道</span>
           <small>${escHtml(planNote)}</small>
         </div>
         <div class="yd-slot-grid">${mySlots}</div>
@@ -103,21 +127,31 @@ function renderDualTracks(prompt) {
   `;
 }
 
+function choiceToFx(choice) {
+  if (choice === 'counter_guard') return 'shield';
+  if (choice === 'counter_break') return 'break';
+  if (choice === 'counter_step') return 'step';
+  if (choice === 'counter_interrupt') return 'thunder';
+  return 'slash';
+}
+
 function renderModal() {
   const host = document.getElementById('yidao-modal');
   if (!host) return;
   if (!activeModal) {
+    unmountPixelCanvas('yidao-stage');
     host.hidden = true;
     host.innerHTML = '';
     return;
   }
 
   host.hidden = false;
-  const { title, subtitle, result, stepOut, session } = activeModal;
+  const { title, subtitle, result, stepOut, session, foeIsElder } = activeModal;
   const stateSnap = session.getState();
 
   // ---------------- 战后复盘与定局 ----------------
   if (result && result.finished) {
+    unmountPixelCanvas('yidao-stage');
     const winA = result.winner === 'A';
     const reviewHtml = (result.review || []).map((line) => `<li>${escHtml(line)}</li>`).join('');
     const logRows = (result.log || []).slice(-10).map((entry) => `
@@ -134,7 +168,7 @@ function renderModal() {
             <h3>${escHtml(title || '弈道盘 · 斗法定局')}</h3>
             <small>${escHtml(subtitle || '')}</small>
           </div>
-          <span class="yd-res-badge ${winA ? 'is-win' : 'is-lose'}">${winA ? '大获全胜' : '惜败收手'} · 共 ${result.rounds} 合</span>
+          <span class="yd-res-badge ${winA ? 'is-win' : 'is-lose'}">${winA ? '大获全胜' : '惜败收手'} · ${result.rounds}合</span>
         </div>
 
         <div class="modal-body yidao-body">
@@ -164,7 +198,9 @@ function renderModal() {
         </div>
 
         <div class="modal-foot">
-          <button type="button" class="btn btn-primary full-w" data-yidao-act="commit-close">收剑定局</button>
+          <button type="button" class="cta-gold-btn" data-yidao-act="commit-close">
+            <strong>收剑定局</strong>
+          </button>
         </div>
       </div>
     `;
@@ -179,18 +215,17 @@ function renderModal() {
     return;
   }
 
-  // ---------------- 逐回合透明交锋中 ----------------
+  // ---------------- 逐回合 16-bit 像素斗法舞台 ----------------
   const prompt = stepOut?.prompt || stateSnap.prompt;
   const lastLog = stepOut?.lastRoundLog || stateSnap.lastRoundLog || [];
   const allLog = stateSnap.log || [];
   const hasInterv = prompt && prompt.interventionsLeft > 0 && prompt.canIntervene;
 
-  const counterBtns = [
-    { id: 'keep', label: '照原招打', sub: '省拆招 · 照序出手' },
-    { id: 'counter_guard', label: '硬挡减伤', sub: '克重击 · 立盾+真气' },
-    { id: 'counter_break', label: '破盾强拆', sub: '克起盾 · 碎盾+真气' },
-    { id: 'counter_step', label: '身法闪避', sub: '克控制 · 免控+真气' },
-    { id: 'counter_interrupt', label: '抢招打断', sub: '克回血蓄力 · 逼破绽' },
+  const counter4 = [
+    { id: 'counter_guard', icon: 'guard', label: '硬挡减伤', sub: '克重击 · 立盾+真气' },
+    { id: 'counter_break', icon: 'art', label: '破盾强拆', sub: '克起盾 · 碎盾+真气' },
+    { id: 'counter_step', icon: 'flee', label: '身法闪避', sub: '克控制 · 免控+真气' },
+    { id: 'counter_interrupt', icon: 'spell', label: '抢招打断', sub: '克回血蓄力 · 逼破绽' },
   ];
 
   const recentEntries = (lastLog.length > 0 ? lastLog : allLog.slice(-4)).map((entry) => `
@@ -211,9 +246,16 @@ function renderModal() {
       </div>
 
       <div class="modal-body yidao-body">
+        <!-- 16-bit 星穹古阵像素斗法舞台 -->
+        <div class="yd-stage-wrap">
+          <canvas id="yidao-battle-canvas" class="px-canvas is-battle" aria-label="16-bit像素斗法舞台"></canvas>
+          <span class="yd-stage-tag is-left">${escHtml(prompt.myName)}</span>
+          <span class="yd-stage-tag is-right">${escHtml(prompt.foeName)}</span>
+        </div>
+
         <div class="yd-units-grid">
-          ${renderFighterCard('敌方', prompt.foeName, prompt.foeLawName, prompt.foeStyleName, prompt.foeStats, true)}
-          ${renderFighterCard('我方', prompt.myName, prompt.myLawName, prompt.myStyleName, prompt.myStats, false)}
+          ${renderFighterCard('敌方', prompt.foeName, prompt.foeLawName, prompt.foeStyleName, prompt.foeStats, true, foeIsElder)}
+          ${renderFighterCard('我方', prompt.myName, prompt.myLawName, prompt.myStyleName, prompt.myStats, false, false)}
         </div>
 
         ${renderDualTracks(prompt)}
@@ -228,16 +270,23 @@ function renderModal() {
 
         ${hasInterv ? `
           <div class="yd-counter-grid" aria-label="临场拆招选择">
-            ${counterBtns.map((b) => `
+            ${counter4.map((b) => `
               <button type="button" class="yd-choice-btn" data-yidao-choice="${b.id}">
-                <span class="label">${b.label}</span>
+                <span class="choice-row">${iconHtml(b.icon)}<span class="label">${b.label}</span></span>
                 <span class="hint">${b.sub}</span>
               </button>
             `).join('')}
+            <button type="button" class="yd-choice-btn is-keep-span" data-yidao-choice="keep">
+              <span class="choice-row">${iconHtml('sword')}<span class="label">照原招打（省拆招机缘）</span></span>
+              <span class="hint">保留拆招次数 · 照 4 招原序出手</span>
+            </button>
           </div>
         ` : `
           <div class="yd-no-interv-bar">
-            <button type="button" class="btn btn-primary" data-yidao-choice="keep">下一回合（照原招打）</button>
+            <button type="button" class="cta-gold-btn" data-yidao-choice="keep">
+              <strong>下一回合（照原招打）</strong>
+              <small>拆招机缘已用尽 · 按四招序继续交锋</small>
+            </button>
           </div>
         `}
 
@@ -253,14 +302,29 @@ function renderModal() {
       </div>
 
       <div class="modal-foot yd-foot-row">
-        <button type="button" class="btn btn-sm" data-yidao-act="auto-finish">一键自动打完</button>
+        <button type="button" class="mini full-w" data-yidao-act="auto-finish">一键自动打完</button>
       </div>
     </div>
   `;
 
+  const cv = host.querySelector('#yidao-battle-canvas');
+  mountPixelCanvas('yidao-stage', cv, drawBattleStage, () => {
+    const cur = activeModal;
+    const p = cur?.stepOut?.prompt || cur?.session?.getState()?.prompt;
+    return {
+      foeIsElder: Boolean(cur?.foeIsElder),
+      myQi: p?.myStats?.qi || 0,
+      foeQi: p?.foeStats?.qi || 0,
+      fxKind: cur?.fxKind || 'idle',
+      fxAge: cur?.fxTime ? (performance.now() - cur.fxTime) / 1000 : 99,
+    };
+  });
+
   host.querySelectorAll('[data-yidao-choice]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const choice = btn.getAttribute('data-yidao-choice');
+      activeModal.fxKind = choiceToFx(choice);
+      activeModal.fxTime = performance.now();
       const out = activeModal.session.decide(choice);
       if (out.finished) activeModal.result = out;
       else activeModal.stepOut = out;
@@ -275,13 +339,16 @@ function renderModal() {
   });
 }
 
-export function openYidaoBattleModal({ session, title, subtitle, onComplete }) {
+export function openYidaoBattleModal({ session, title, subtitle, foeIsElder = false, onComplete }) {
   const firstOut = session.step();
   activeModal = {
     session,
     title,
     subtitle,
+    foeIsElder,
     onComplete,
+    fxKind: 'idle',
+    fxTime: 0,
     stepOut: firstOut.finished ? null : firstOut,
     result: firstOut.finished ? firstOut : null,
   };

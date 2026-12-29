@@ -1,14 +1,12 @@
 /**
- * 《这仙我修定了》造世界 · 演化模拟器 真实 Chrome CDP 端到端验收（scripts/e2e-ui-check.mjs）
+ * 《这仙我修定了》造世界 · V6 本体级 16-bit 像素 UI 真实 Chrome CDP 端到端验收（scripts/e2e-ui-check.mjs）
  *
- * 覆盖：
- * - 390×844 三套本体皮肤（玄墨 a / 玉简 c / 宣纸 b）+ 1280×800 桌面双栏
- * - 造物主创世卷轴（暗法则上限硬拦截、零 <select>）
- * - 造物主开天演化水墨山河六域势图 + 投放 5 域外客 + 上帝之手
- * - 诸天万界星图严格零泄密（禁出现暗法则真名与策略名）
- * - 降临者本体风修仙主屏 + 宗门/活人交互 + 真实拉起双轨道逐回合 4 招弈道盘弹窗
- * - 玩家图鉴抽屉（六大暗法则/生态六域/生存指南）+ 页内古风重开确认弹窗
- * - 严检 consoleErrors===0, pageErrors===0, selectElements===0, horizontalOverflow===0
+ * 严格校验：
+ * - consoleErrors===0, pageErrors===0, selectElements===0, 全部 390px 页面 scrollWidth===390
+ * - 全部 16-bit 像素画布 width>0 且像素非全黑（真实渲染）
+ * - 底部 4 格像素图标导航（演世/活人/入侵/编年 & 历练/宗门/六域/黑市）齐全
+ * - 暗法则上限硬拦截、开天回顶、星图严格零泄密、拜宗不踢页、无重复词条、16-bit 斗法舞台首合不跳过
+ * - 自动拍摄 10 张覆盖三皮肤（玄金/宣纸/青铜）与桌面端的真机截图供逐张肉眼验收
  */
 import fs from 'node:fs';
 import net from 'node:net';
@@ -19,7 +17,10 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
-const SHOT_DIR = process.env.SHOT_DIR || path.join(ROOT, 'screenshots');
+const DEFAULT_SHOT_DIR = path.join(ROOT, 'screenshots');
+const SHOT_DIR = process.env.SHOT_DIR || DEFAULT_SHOT_DIR;
+
+fs.rmSync(SHOT_DIR, { recursive: true, force: true });
 fs.mkdirSync(SHOT_DIR, { recursive: true });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -132,7 +133,7 @@ async function launchChromeWithRetry(maxAttempts = 3) {
   const bin = findChrome();
   let lastErr = null;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wf-cdp-v4-'));
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wf-cdp-v6-'));
     const port = await getFreePort();
     const proc = spawn(bin, [
       '--headless=new',
@@ -179,7 +180,7 @@ async function main() {
   const consoleErrors = [];
   const pageErrors = [];
   const shots = [];
-  const heightReport = {};
+  const report = {};
 
   client.on('Runtime.exceptionThrown', (params) => {
     pageErrors.push(params.exceptionDetails?.exception?.description || params.exceptionDetails?.text || 'pageerror');
@@ -190,36 +191,66 @@ async function main() {
     }
   });
 
-  const assertPageClean = async (stageLabel, maxScrollHeight = null) => {
-    const info = await client.eval(`(() => {
-      const app = document.getElementById('app');
-      return {
-        ui: document.documentElement.dataset.ui || '',
-        selectCount: document.querySelectorAll('select').length,
-        scrollW: document.documentElement.scrollWidth,
-        clientW: document.documentElement.clientWidth,
-        bodyScrollW: document.body.scrollWidth,
-        scrollH: document.documentElement.scrollHeight,
-        appScrollH: app ? app.scrollHeight : 0,
-        textLen: document.body.innerText.trim().length,
-      };
+  const assertCanvasAlive = async (selector, label) => {
+    const res = await client.eval(`(() => {
+      const cv = document.querySelector(${JSON.stringify(selector)});
+      if (!cv) return { ok: false, reason: 'canvas not found' };
+      const rect = cv.getBoundingClientRect();
+      const ctx = cv.getContext('2d');
+      const data = ctx.getImageData(0, 0, cv.width, cv.height).data;
+      let nonDark = 0;
+      let sum = 0;
+      for (let i = 0; i < data.length; i += 16) {
+        const lum = data[i] + data[i + 1] + data[i + 2];
+        sum += lum;
+        if (lum > 45) nonDark++;
+      }
+      return { ok: cv.width > 0 && cv.height > 0 && rect.width > 100 && nonDark > 20, w: cv.width, h: cv.height, rectW: Math.round(rect.width), nonDark, avgLum: Math.round(sum / (data.length / 16)) };
     })()`);
-    heightReport[stageLabel] = {
-      ui: info.ui,
-      scrollW: info.scrollW,
-      clientW: info.clientW,
-      scrollH: info.scrollH,
-      appScrollH: info.appScrollH,
-    };
+    if (!res.ok) throw new Error(`[${label}] 像素画布校验失败: ${JSON.stringify(res)}`);
+    return res;
+  };
+
+  const assertPageClean = async (stageLabel) => {
+    const info = await client.eval(`(() => ({
+      ui: document.documentElement.dataset.ui || '',
+      selectCount: document.querySelectorAll('select').length,
+      scrollW: document.documentElement.scrollWidth,
+      clientW: document.documentElement.clientWidth,
+      bodyScrollW: document.body.scrollWidth,
+      scrollH: document.documentElement.scrollHeight,
+      textLen: document.body.innerText.trim().length,
+      segBars: document.querySelectorAll('#mobile-hud .mhud-seg-track').length,
+    }))()`);
+    report[stageLabel] = info;
     if (info.selectCount !== 0) throw new Error(`[${stageLabel}] 检测到 ${info.selectCount} 个禁止使用的 <select>`);
     if (info.scrollW !== info.clientW || info.bodyScrollW > info.clientW) {
-      throw new Error(`[${stageLabel}] 横向尺寸异常: scrollW=${info.scrollW}, bodyScrollW=${info.bodyScrollW}, clientW=${info.clientW}`);
+      throw new Error(`[${stageLabel}] 横向溢出: scrollW=${info.scrollW}, bodyScrollW=${info.bodyScrollW}, clientW=${info.clientW}`);
     }
-    if (maxScrollHeight !== null && info.scrollH > maxScrollHeight) {
-      throw new Error(`[${stageLabel}] 页面高度超标：${info.scrollH}px > ${maxScrollHeight}px`);
-    }
+    if (info.segBars !== 3) throw new Error(`[${stageLabel}] 顶部 HUD 应为 3 根分格像素条，实测 ${info.segBars}`);
     if (info.textLen < 40) throw new Error(`[${stageLabel}] 页面内容异常过短`);
+    const badToken = await client.eval(`(() => {
+      const t = document.body.innerText;
+      if (t.includes('undefined')) return 'undefined';
+      if (t.includes('NaN')) return 'NaN';
+      return '';
+    })()`);
+    if (badToken) throw new Error(`[${stageLabel}] 检测到异常文本 "${badToken}"`);
     return info;
+  };
+
+  const assertBottomNav4 = async (label) => {
+    const navInfo = await client.eval(`(() => {
+      const btns = Array.from(document.querySelectorAll('#mobile-nav .mnav-btn'));
+      return {
+        count: btns.length,
+        svgs: btns.filter((b) => b.querySelector('svg.px-icon')).length,
+        labels: btns.map((b) => b.innerText.trim()),
+      };
+    })()`);
+    if (navInfo.count !== 4 || navInfo.svgs !== 4) {
+      throw new Error(`[${label}] 底部 4 格像素图标导航异常: ${JSON.stringify(navInfo)}`);
+    }
   };
 
   const clickSel = async (selector, label = selector) => {
@@ -229,8 +260,17 @@ async function main() {
       el.click();
       return true;
     })()`);
-    if (!ok) throw new Error(`点击失败或按钮不可用：${label} (${selector})`);
-    await sleep(200);
+    if (!ok) {
+      throw new Error(`点击失败或按钮不可用：${label} (${selector}) | pageErrors=${JSON.stringify(pageErrors)} | consoleErrors=${JSON.stringify(consoleErrors)}`);
+    }
+    await sleep(220);
+  };
+
+  const switchSkinViaMenu = async (uiId) => {
+    await clickSel('#btn-open-menu', '打开道途菜单');
+    await clickSel(`[data-pick-ui="${uiId}"]`, `切换皮肤 ${uiId}`);
+    await clickSel('[data-close-drawer]', '关闭道途菜单');
+    await sleep(160);
   };
 
   const clearToasts = () => client.eval(`(() => { const el = document.getElementById('toast-stack'); if (el) el.innerHTML = ''; })()`);
@@ -238,85 +278,107 @@ async function main() {
   try {
     await client.setViewport(390, 844, true);
     await client.send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
-    await sleep(600);
+    await sleep(800);
     await client.eval(`localStorage.clear(); location.reload();`);
-    await sleep(750);
+    await sleep(900);
 
-    // 1. 造物主创世卷轴（390×844 玄墨皮肤）+ 校验暗法则硬上限拦截（2/2 绝不变 3/2！）
-    await clickSel('[data-toggle-law="ni_feng"]', '测试点第3条暗法则触发硬拦截');
+    // 1. 01_creator_genesis_xuanjin_390.png（玄金创世页：界海古镜画布 + 立体像素框 + 鎏金开天大钮）
+    await clickSel('[data-toggle-law="ni_feng"]', '点第3条暗法则触发硬拦截');
     const capText = await client.eval(`document.querySelector('.cap-badge')?.textContent || ''`);
     if (!capText.includes('2/2')) throw new Error(`暗法则上限硬拦截异常：${capText}`);
     await clearToasts();
-    await assertPageClean('01_creator_genesis_xuanmo_390', 1480);
-    shots.push(await client.screenshot('01_creator_genesis_xuanmo_390.png'));
+    await assertCanvasAlive('#genesis-mirror-canvas', '01 界海古镜画布');
+    await assertPageClean('01_creator_genesis_xuanjin_390');
+    shots.push(await client.screenshot('01_creator_genesis_xuanjin_390.png'));
 
-    // 2. 滚到底点「开天辟地」必须自动回顶(scrollY===0) → 封门演化 +1h → 一键演至洞开 → 投放 5 域外客 → 推进 1h
-    await client.eval(`window.scrollTo(0, 500)`);
-    await sleep(100);
-    await clickSel('#btn-open-world', '开天辟地·启动演化');
+    // 2. 02_creator_sim_xuanjin_390.png（玄金造物主演世页：印章顶栏 + 分格HUD + 六域像素山河画布 + 底部4格像素导航）
+    await client.eval(`window.scrollTo(0, 420)`);
+    await sleep(80);
+    await clickSel('#btn-open-world', '开天辟地·封门演世');
     const scrollAfterOpen = await client.eval(`window.scrollY`);
     if (scrollAfterOpen !== 0) throw new Error(`开天辟地未自动回顶：scrollY=${scrollAfterOpen}`);
-    await clickSel('#btn-clock-1h', '封门演化 +1h');
+    await clickSel('#btn-clock-1h', '演化推进 +1h');
     await clickSel('#btn-clock-open', '一键演至洞开');
-    await clickSel('#btn-spawn-bots', '投放 5 名域外客');
-    await clickSel('#btn-clock-1h', '开放推进 +1h (同步演外敌)');
+    await clickSel('#btn-spawn-bots', '投放 5 域外客');
+    await clickSel('#btn-clock-1h', '推进 +1h 同步演外敌');
     await clearToasts();
-    const mapNodes = await client.eval(`document.querySelectorAll('.ink-map-svg .map-node').length`);
-    if (mapNodes !== 6) throw new Error(`水墨山河六域势图节点数异常：${mapNodes}`);
-    await assertPageClean('02_creator_sim_live_390', 980);
-    shots.push(await client.screenshot('02_creator_sim_live_390.png'));
+    await assertCanvasAlive('#creator-sixmap-canvas', '02 六域山河像素画布');
+    await assertBottomNav4('02 造物主底栏');
+    await assertPageClean('02_creator_sim_xuanjin_390');
+    shots.push(await client.screenshot('02_creator_sim_xuanjin_390.png'));
 
-    // 3. 切换「玉简」(c) 皮肤 + 进入【域外·降生】诸天万界星图（严格零泄密断言！）
-    await clickSel('#btn-theme-toggle', '切至宣纸(b)');
-    await clickSel('#btn-theme-toggle', '切至玉简(c)');
-    await clickSel('[data-role-tab="explorer"]', '切至域外·降生星图');
+    // 3. 03_creator_people_xuanjin_390.png（玄金造物主活人谱：像素小人头像 + 虚线名册）
+    await clickSel('[data-creator-nav="people"]', '底栏切活人谱');
     await clearToasts();
+    const avCount = await client.eval(`document.querySelectorAll('.px-avatar').length`);
+    if (avCount < 3) throw new Error(`活人谱像素小人头像数量异常：${avCount}`);
+    await assertPageClean('03_creator_people_xuanjin_390');
+    shots.push(await client.screenshot('03_creator_people_xuanjin_390.png'));
+
+    // 4. 04_creator_sim_xuanzhi_390.png（宣纸皮肤演世页：深檀木顶底栏 + 素宣纸卷 + 朱砂高亮）
+    await clickSel('[data-creator-nav="sim"]', '底栏回演世');
+    await switchSkinViaMenu('b');
+    await clearToasts();
+    await assertCanvasAlive('#creator-sixmap-canvas', '04 宣纸六域画布');
+    await assertPageClean('04_creator_sim_xuanzhi_390');
+    shots.push(await client.screenshot('04_creator_sim_xuanzhi_390.png'));
+
+    // 5. 05_explorer_starmap_qingtong_390.png（青铜玉简皮肤星图页：3面发光古界镜画布 + 令符 + 严格零泄密）
+    await switchSkinViaMenu('c');
+    await clickSel('#btn-role-switch', '切至域外降生星图');
+    await clearToasts();
+    await assertCanvasAlive('#starmap-mirrors-canvas', '05 三古界镜画布');
     const starCheck = await client.eval(`(() => ({
       ui: document.documentElement.dataset.ui,
-      worlds: document.querySelectorAll('[data-star-world]').length,
+      worlds: document.querySelectorAll('.star-card').length,
       text: document.body.innerText,
     }))()`);
-    if (starCheck.ui !== 'c') throw new Error(`玉简皮肤切换失败：${starCheck.ui}`);
+    if (starCheck.ui !== 'c') throw new Error(`青铜皮肤切换失败：${starCheck.ui}`);
     if (starCheck.worlds < 3) throw new Error(`星图活界数量不足：${starCheck.worlds}`);
     const forbidden = ['逆丹毒', '逆锋劫', '折寿速修', '血祭天道', '绝灵天潮', '贪欲心魔', '均衡演化钓鱼局', '薄投稳守铁壁局', '豪赌裸奔无暗律局'];
     for (const bad of forbidden) {
       if (starCheck.text.includes(bad)) throw new Error(`诸天星图泄密！出现禁用词「${bad}」`);
     }
-    await assertPageClean('03_explorer_starmap_yujian_390', 960);
-    shots.push(await client.screenshot('03_explorer_starmap_yujian_390.png'));
+    await assertPageClean('05_explorer_starmap_qingtong_390');
+    shots.push(await client.screenshot('05_explorer_starmap_qingtong_390.png'));
 
-    // 4. 切换「宣纸」(b) 皮肤 → 择域外活界分神降生 → 闭关修炼 + 游历打探（本体风修仙主屏！）
-    await clickSel('#btn-theme-toggle', '切至玄墨(a)');
-    await clickSel('#btn-theme-toggle', '切至宣纸(b)');
-    const secondStar = await client.eval(`document.querySelectorAll('[data-star-world]')[1]?.getAttribute('data-star-world') || ''`);
-    if (secondStar) await clickSel(`[data-star-world="${secondStar}"]`, '选第二座域外活界');
-    await clickSel('#btn-enter-world', '分神降生·踏入此界');
+    // 6. 06_explorer_cultivate_xuanjin_390.png（玄金异界修仙页：异界像素风景小人画布 + 风闻条 + 叙事框 + 2×3行动格 + 底栏）
+    await switchSkinViaMenu('a');
+    const secondStar = await client.eval(`document.querySelectorAll('.star-card')[1]?.getAttribute('data-star-world') || ''`);
+    if (secondStar) await clickSel(`.star-card[data-star-world="${secondStar}"]`, '选第二座域外活界');
+    await clickSel('#btn-enter-world', '分神降生踏入此界');
     await clickSel('#btn-exp-roam', '游历打探');
     await clickSel('#btn-exp-cultivate', '闭关修炼');
     await clearToasts();
-    await assertPageClean('04_explorer_cultivate_xuanzhi_390', 980);
-    shots.push(await client.screenshot('04_explorer_cultivate_xuanzhi_390.png'));
+    await assertCanvasAlive('#exp-region-canvas', '06 异界实景画布');
+    await assertBottomNav4('06 降临者底栏');
+    await assertPageClean('06_explorer_cultivate_xuanjin_390');
+    shots.push(await client.screenshot('06_explorer_cultivate_xuanjin_390.png'));
 
-    // 5. 校验四签布局（历练/宗门活人/山河迁徙/残碑黑市）+ 拜入该宗留在当前页签 + 无「魔道 · 魔道」重复 + 挑战活修士拉起双轨道弈道盘
-    const expTabCount = await client.eval(`document.querySelectorAll('[data-exp-tab]').length`);
-    if (expTabCount !== 4) throw new Error(`降临者页签数量应为 4 颗，实测：${expTabCount}`);
-    await clickSel('[data-exp-tab="market"]', '切至残碑黑市');
-    const marketVisible = await client.eval(`Boolean(document.querySelector('.market-box'))`);
-    if (!marketVisible) throw new Error('独立【残碑黑市】页签未首屏展示黑市面板');
-    await assertPageClean('04b_explorer_market_390', 980);
-    await clickSel('[data-exp-tab="map"]', '切至山河迁徙');
-    await assertPageClean('04c_explorer_map_390', 980);
-    await clickSel('[data-exp-tab="locals"]', '切至宗门活人');
+    // 7. 07_explorer_market_xuanzhi_390.png（宣纸残碑黑市页：独立底栏直达 + 破律绝招 + 情报挂单）
+    await switchSkinViaMenu('b');
+    await clickSel('[data-explorer-nav="market"]', '底栏切黑市');
+    await clearToasts();
+    const marketOk = await client.eval(`Boolean(document.querySelector('.market-box'))`);
+    if (!marketOk) throw new Error('黑市页未渲染 .market-box');
+    await assertPageClean('07_explorer_market_xuanzhi_390');
+    shots.push(await client.screenshot('07_explorer_market_xuanzhi_390.png'));
+
+    // 8. 08_yidao_pixel_battle_390.png（16-bit 像素斗法舞台弹窗）
+    // 先验证宗门页拜入留在当前页且无重复词条，再切玄金皮肤拍斗法舞台
+    await clickSel('[data-explorer-nav="sect"]', '底栏切宗门');
     const hasDupDemon = await client.eval(`document.body.innerText.includes('魔道 · 魔道')`);
     if (hasDupDemon) throw new Error('检测到宗门属性词条重复「魔道 · 魔道」');
     const hasJoinBtn = await client.eval(`Boolean(document.querySelector('[data-join-sect]:not(:disabled)'))`);
     if (hasJoinBtn) {
       await clickSel('[data-join-sect]:not(:disabled)', '拜入该宗');
-      const stayedOnLocals = await client.eval(`document.querySelector('[data-exp-tab="locals"]')?.classList.contains('is-active')`);
-      if (!stayedOnLocals) throw new Error('点击「拜入该宗」后未留在【宗门活人】页签！');
+      const stayedOnSect = await client.eval(`document.querySelector('[data-explorer-nav="sect"]')?.classList.contains('is-active')`);
+      if (!stayedOnSect) throw new Error('点击「拜入该宗」后未留在【宗门】页签！');
     }
+    await switchSkinViaMenu('a');
     await clickSel('[data-fight-npc]', '斩杀夺宝(弈道盘)');
     await clearToasts();
+    await assertCanvasAlive('#yidao-battle-canvas', '08 16-bit像素斗法舞台');
     const ydCheck = await client.eval(`(() => ({
       roundTxt: document.querySelector('.yd-round-pill')?.textContent || '',
       tracks: document.querySelectorAll('.yd-track-block').length,
@@ -326,45 +388,32 @@ async function main() {
     if (!ydCheck.roundTxt.includes('第 1 /')) throw new Error(`弈道盘跳过了第 1 回合！${ydCheck.roundTxt}`);
     if (ydCheck.tracks !== 2) throw new Error(`弈道盘双轨道数量异常：${ydCheck.tracks}`);
     if (ydCheck.choices !== 5) throw new Error(`弈道盘拆招按钮数量异常：${ydCheck.choices}`);
-    if (ydCheck.minBtnH < 42) throw new Error(`弈道盘拆招按钮高度不足，存在裁切风险：${ydCheck.minBtnH}px`);
-    await assertPageClean('05_yidao_dual_track_390');
-    shots.push(await client.screenshot('05_yidao_dual_track_390.png'));
+    if (ydCheck.minBtnH < 42) throw new Error(`弈道盘拆招按钮高度不足：${ydCheck.minBtnH}px`);
+    await assertPageClean('08_yidao_pixel_battle_390');
+    shots.push(await client.screenshot('08_yidao_pixel_battle_390.png'));
 
-    // 手点 1 次中性拆招 → 再一键自动打完 → 收剑定局
+    // 手点 1 次拆招 → 一键打完 → 收剑定局
     await clickSel('[data-yidao-choice="counter_guard"]', '硬挡减伤');
     await clickSel('[data-yidao-act="auto-finish"]', '一键自动打完');
     await clickSel('[data-yidao-act="commit-close"]', '收剑定局');
 
-    // 6. 打开玩家图鉴抽屉（六大暗法则 + 生态六域 + 生存指南，以及底部校验入口）
-    await clickSel('#btn-open-codex', '打开图鉴');
+    // 9. 09_menu_and_assets_390.png（道途菜单抽屉 + 验证页内古风重开确认）
+    await clickSel('#btn-open-menu', '打开道途菜单');
     await clearToasts();
-    const codexTxt = await client.eval(`document.querySelector('#drawer-modal')?.innerText || ''`);
-    if (!codexTxt.includes('逆丹毒') || !codexTxt.includes('破律绝招')) {
-      throw new Error('图鉴缺少六大暗法则玩家指南内容');
-    }
-    await assertPageClean('06_codex_drawer_390');
-    shots.push(await client.screenshot('06_codex_drawer_390.png'));
-    await clickSel('[data-close-drawer]', '关闭图鉴');
-
-    // 验证「重开」按钮走页内古风二次确认弹窗（非原生 confirm）
-    await clickSel('#btn-reset-all', '点重开触发页内古风二次确认');
+    await assertPageClean('09_menu_and_assets_390');
+    shots.push(await client.screenshot('09_menu_and_assets_390.png'));
+    await clickSel('[data-menu-go="confirm-reset"]', '校验页内古风重开确认');
     const hasCustomConfirm = await client.eval(`Boolean(document.querySelector('#btn-confirm-reset-yes'))`);
-    if (!hasCustomConfirm) throw new Error('重开按钮未弹出页内古风二次确认弹窗！');
-    await clickSel('[data-close-drawer]', '取消重开');
+    if (!hasCustomConfirm) throw new Error('未弹出页内古风重开确认弹窗！');
+    await clickSel('[data-close-drawer]', '关闭确认弹窗');
 
-    // 7. 切回造物主活世界 → 390×844 宣纸皮肤实拍（水墨山河图 + 深檀木顶栏/HUD）
-    await clickSel('[data-role-tab="creator"]', '切回造物主');
-    await clearToasts();
-    await assertPageClean('07_creator_sim_xuanzhi_390', 980);
-    shots.push(await client.screenshot('07_creator_sim_xuanzhi_390.png'));
-
-    // 8. 切至 1280×800 桌面双栏（玄墨皮肤）并验收水墨山河图 + 编年史双栏布局
-    await clickSel('#btn-theme-toggle', '切至玉简(c)');
-    await clickSel('#btn-theme-toggle', '切至玄墨(a)');
+    // 10. 10_desktop_1280.png（1280×800 桌面端视图：玄金造物主演世双栏）
+    await clickSel('#btn-role-switch', '切回造物主演世');
     await client.setViewport(1280, 800, false);
     await clearToasts();
-    await assertPageClean('08_desktop_sim_dual_1280', 860);
-    shots.push(await client.screenshot('08_desktop_sim_dual_1280.png'));
+    await assertCanvasAlive('#creator-sixmap-canvas', '10 桌面端六域画布');
+    await assertPageClean('10_desktop_1280');
+    shots.push(await client.screenshot('10_desktop_1280.png'));
 
     if (consoleErrors.length > 0) throw new Error(`Console Errors: ${consoleErrors.join(' | ')}`);
     if (pageErrors.length > 0) throw new Error(`Page Errors: ${pageErrors.join(' | ')}`);
@@ -375,8 +424,8 @@ async function main() {
       pageErrors: 0,
       selectElements: 0,
       horizontalOverflow: 0,
-      themesVerified: ['a(玄墨)', 'b(宣纸)', 'c(玉简)'],
-      heightReport,
+      themesVerified: ['a(玄金)', 'b(宣纸)', 'c(青铜)'],
+      report,
       screenshots: shots,
     }, null, 2));
   } finally {

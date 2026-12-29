@@ -2,8 +2,9 @@
  * 本体风格抽屉与页内古风弹窗中心（public/js/drawers.js）
  *
  * 严格 0 个 <select>、0 个原生 alert/confirm/prompt！
- * - 家底抽屉（assets）：9 项超脱家底 + 道果/周收割进度 + 《永寂界碑》
- * - 玩家图鉴抽屉（codex）：《六大暗法则》《世界生态与六域》《异界生存指南》+ 最底部低调子页签「弈道切磋与数据校验」
+ * - 道途菜单抽屉（menu）：切换三套本体皮肤（玄金 a / 宣纸 b / 青铜 c）、快捷家底/图鉴/切磋/重开
+ * - 家底抽屉（assets）：9 项超脱家底 + 道果/周收割进度 + 域外分神收支入账 + 《永寂界碑》
+ * - 玩家图鉴抽屉（codex）：《六大暗法则》《世界生态与六域》《异界生存指南》+ 「弈道切磋与数据校验」
  * - 化身 4 招打法弹窗（avatar）：8 大流派 2 列完整换行（零截断）+ 4 招排布 + 藏杀招设置
  * - 页内古风二次确认弹窗（confirm-reset）
  * - 《一界坍缩 · 炼化道果》结算大屏（extract-result）
@@ -20,15 +21,13 @@ import {
   COMBAT_STYLE_BY_ID,
   getDarkLawCost,
 } from '../../src/engine/worldConfig.js';
-import {
-  formatBundleSummary,
-  bundleValueYi,
-} from '../../src/engine/laws.js';
+import { formatBundleSummary } from '../../src/engine/laws.js';
 import {
   SIMPLE_MOVE_IDS,
   MOVES,
   buildFighterSpec,
   createYidaoSession,
+  createRng,
 } from '../../src/engine/yidaoKernel.js';
 import {
   createCreatorProfile,
@@ -38,14 +37,15 @@ import {
 import { enterWorldAsInvader } from '../../src/engine/invaderLife.js';
 import {
   SIM_CREATOR_STRATEGIES,
-  SIM_EXPLORER_ARCHETYPE_IDS,
   buildSimBotConfig,
   runSimExplorerLoop,
 } from '../../src/engine/simBots.js';
-import { createRng } from '../../src/engine/yidaoKernel.js';
 import {
+  UI_THEMES,
   getState,
   notify,
+  setTheme,
+  openDrawer,
   closeDrawer,
   setCodexTab,
   resetAllState,
@@ -54,6 +54,7 @@ import {
   fmtYearShort,
   escHtml,
 } from './state.js';
+import { iconHtml } from './pixelArt.js';
 import { openYidaoBattleModal } from './yidaoModal.js';
 
 const FAKE_TELL_OPTIONS = [
@@ -62,6 +63,61 @@ const FAKE_TELL_OPTIONS = [
   { id: 'control', label: '假装控制' },
   { id: 'heal', label: '假装回血' },
 ];
+
+const THEME_SWATCH = {
+  a: { bg: '#141a2a', edge: '#e0b052', txt: '#f2c76a' },
+  b: { bg: '#e6d8b6', edge: '#b23a26', txt: '#2a1e12' },
+  c: { bg: '#0f2226', edge: '#3d8a78', txt: '#e6a855' },
+};
+
+function renderMenuDrawer(st) {
+  return `
+    <div class="modal-box drawer-box menu-drawer-box">
+      <div class="modal-head">
+        <div>
+          <h3>道途菜单 · 界面风雅</h3>
+          <small>三套本体皮肤即时切换 · 切磋校验与重开</small>
+        </div>
+        <button type="button" class="mini" data-close-drawer>关闭</button>
+      </div>
+      <div class="modal-body">
+        <div class="sec-head"><span>切换本体皮肤</span><small>玄金 · 宣纸 · 青铜</small></div>
+        <div class="theme-pick-grid">
+          ${UI_THEMES.map((t) => {
+            const sw = THEME_SWATCH[t.id];
+            const active = st.uiTheme === t.id;
+            return `
+              <button type="button" class="theme-card ${active ? 'is-active' : ''}" data-pick-ui="${t.id}">
+                <span class="theme-swatch" style="background:${sw.bg};border-color:${sw.edge};color:${sw.txt};">${t.name}</span>
+                <small>${escHtml(t.desc.split(' · ')[1] || t.desc)}</small>
+              </button>
+            `;
+          }).join('')}
+        </div>
+
+        <div class="sec-head"><span>常备法器</span><small>随时查阅或试招</small></div>
+        <div class="menu-act-list">
+          <button type="button" class="choice-bar-btn" data-menu-go="assets">
+            <span class="choice-bar-left">${iconHtml('bag')}<span>超脱家底 · 《永寂界碑》</span></span>
+            <em>查看 ›</em>
+          </button>
+          <button type="button" class="choice-bar-btn" data-menu-go="codex">
+            <span class="choice-bar-left">${iconHtml('codex')}<span>造世界图鉴 · 暗律与破法</span></span>
+            <em>翻阅 ›</em>
+          </button>
+          <button type="button" class="choice-bar-btn" data-menu-go="verify">
+            <span class="choice-bar-left">${iconHtml('sword')}<span>弈道盘 1v1 切磋与数据校验</span></span>
+            <em>试招 ›</em>
+          </button>
+          <button type="button" class="choice-bar-btn is-danger-bar" data-menu-go="confirm-reset">
+            <span class="choice-bar-left">${iconHtml('dice')}<span>重开本局全新沙盘</span></span>
+            <em>重置 ›</em>
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+}
 
 function renderAssetsDrawer(st) {
   const c = st.creator;
@@ -73,7 +129,7 @@ function renderAssetsDrawer(st) {
     const meta = RESOURCE_META[k];
     return `
       <div class="res-row ${rare ? 'is-rare' : 'is-common'}">
-        <span class="tier-seal ${rare ? 't-仙' : 't-玄'}">${rare ? '稀' : '宗'}</span>
+        <span class="tier-seal ${rare ? 't-rare' : 't-common'}">${rare ? '稀' : '宗'}</span>
         <span class="res-name">${escHtml(meta.name)}</span>
         <b class="res-val">${escHtml(meta.fmt(c.assets[k] || 0))}</b>
       </div>
@@ -83,14 +139,16 @@ function renderAssetsDrawer(st) {
   const monHtml = (c.monument || []).length === 0
     ? '<p class="empty-note">尚未炼化或终结过世界，首界圆满后将永铭于此碑。</p>'
     : c.monument.slice(0, 12).map((m) => `
-        <div class="mon-row is-${m.outcome}">
-          <div class="mon-top">
-            <b>${escHtml(m.worldName)}</b>
-            <span>${m.outcome === 'extracted' ? `炼化道果 +${m.daoFruitGain}` : `遭「${escHtml(m.plunderedBy || '域外客')}」破核`}</span>
-          </div>
-          <div class="mon-meta">
-            <span>历 ${escHtml(fmtYearShort(m.yearsEvolved))} · 净利 ${m.creatorNetProfitYi >= 0 ? '+' : ''}${m.creatorNetProfitYi} 亿</span>
-            <span>轮回点 +${m.karmaAwarded || 0}</span>
+        <div class="dashed-row mon-row is-${m.outcome}">
+          <div class="row-main">
+            <div class="row-top">
+              <b>${escHtml(m.worldName)}</b>
+              <span class="role-badge ${m.outcome === 'extracted' ? 'is-gold' : 'is-red'}">${m.outcome === 'extracted' ? `道果 +${m.daoFruitGain}` : `遭「${escHtml(m.plunderedBy || '外敌')}」破核`}</span>
+            </div>
+            <div class="row-sub">
+              <span>历 ${escHtml(fmtYearShort(m.yearsEvolved))} · 净利 ${m.creatorNetProfitYi >= 0 ? '+' : ''}${m.creatorNetProfitYi} 亿</span>
+              <span>轮回点 +${m.karmaAwarded || 0}</span>
+            </div>
           </div>
         </div>
       `).join('');
@@ -110,35 +168,37 @@ function renderAssetsDrawer(st) {
             <span>司命殿本周轮回点收割上限</span>
             <b>${used} / ${cap}</b>
           </div>
-          <div class="mhud-track"><i class="mhud-fill is-xp" style="width:${pct}%"></i></div>
+          <div class="simple-bar-track"><i class="simple-bar-fill is-xp" style="width:${pct}%"></i></div>
         </div>
 
-        <div class="res-group-title">稀缺硬通货（铭刻暗法则唯一货币）</div>
+        <div class="sec-head"><span>稀缺硬通货</span><small>铭刻暗法则唯一货币</small></div>
         <div class="res-grid">${renderResList(RARE_RESOURCE_KEYS, true)}</div>
 
-        <div class="res-group-title">大宗库存建材（养界生态 · 填催熟池）</div>
+        <div class="sec-head"><span>大宗库存建材</span><small>养界生态 · 填催熟池</small></div>
         <div class="res-grid">${renderResList(COMMON_RESOURCE_KEYS, false)}</div>
 
         ${(c.explorerLedger || []).length > 0 ? `
-          <div class="res-group-title">域外分神收支入账记录</div>
-          <div class="mon-list">
+          <div class="sec-head"><span>域外分神收支入账</span><small>已自动同步超脱家底</small></div>
+          <div class="dashed-list">
             ${c.explorerLedger.slice(0, 6).map((item) => `
-              <div class="mon-row ${item.netProfitYi >= 0 ? 'is-extracted' : 'is-plundered'}">
-                <div class="mon-top">
-                  <b>${escHtml(item.worldName)} · ${escHtml(item.mode)}</b>
-                  <span>${item.plundered ? '破核全掠 9 项' : item.status === 'dead' ? '分神陨落' : '抽身离界'}</span>
-                </div>
-                <div class="mon-meta">
-                  <span>实带奇珍 ${Number(item.keepLootYi || 0).toFixed(2)}亿 · 黑市 +${Number(item.intelEarnedYi || 0).toFixed(2)}亿</span>
-                  <span>净盈亏 ${item.netProfitYi >= 0 ? '+' : ''}${Number(item.netProfitYi || 0).toFixed(2)} 亿</span>
+              <div class="dashed-row mon-row">
+                <div class="row-main">
+                  <div class="row-top">
+                    <b>${escHtml(item.worldName)} · ${escHtml(item.mode)}</b>
+                    <span class="role-badge ${item.netProfitYi >= 0 ? 'is-jade' : 'is-red'}">${item.plundered ? '破核全掠 9 项' : item.status === 'dead' ? '分神陨落' : '抽身离界'}</span>
+                  </div>
+                  <div class="row-sub">
+                    <span>实带奇珍 ${Number(item.keepLootYi || 0).toFixed(2)}亿 · 黑市 +${Number(item.intelEarnedYi || 0).toFixed(2)}亿</span>
+                    <span>净盈亏 ${item.netProfitYi >= 0 ? '+' : ''}${Number(item.netProfitYi || 0).toFixed(2)} 亿</span>
+                  </div>
                 </div>
               </div>
             `).join('')}
           </div>
         ` : ''}
 
-        <div class="res-group-title">《永寂界碑》历代世界铭刻</div>
-        <div class="mon-list">${monHtml}</div>
+        <div class="sec-head"><span>《永寂界碑》历代铭刻</span><small>共 ${(c.monument || []).length} 界</small></div>
+        <div class="dashed-list">${monHtml}</div>
       </div>
     </div>
   `;
@@ -162,22 +222,19 @@ function renderCodexVerifyTab(st) {
   return `
     <div class="codex-verify">
       <div class="verify-card">
-        <div class="gen-subhead">
-          <span>弈道盘 1v1 切磋试招</span>
-          <small>即开即打 · 验证 4 招与临场拆招</small>
-        </div>
+        <div class="sec-head"><span>弈道盘 1v1 切磋试招</span><small>即开即打 · 验证 4 招与拆招</small></div>
         <div class="duel-pick-lbl">我方流派</div>
         <div class="chip-wrap">${styleChips('styleA', dc.styleA)}</div>
         <div class="duel-pick-lbl">敌方流派</div>
         <div class="chip-wrap">${styleChips('styleB', dc.styleB)}</div>
-        <button type="button" class="btn btn-primary full-w" id="btn-launch-duel">开盘切磋（手打弈道盘）</button>
+        <button type="button" class="cta-gold-btn mt-8" id="btn-launch-duel">
+          <strong>开盘切磋（手打弈道盘）</strong>
+          <small>进入 16-bit 像素斗法舞台实测 4 招与拆招</small>
+        </button>
       </div>
 
       <div class="verify-card">
-        <div class="gen-subhead">
-          <span>引擎数据校验沙盘（${passCount}/${gateKeys.length || 16} 门禁）</span>
-          <small>${rep?.ruleVersion || 'world-sim-v5'}</small>
-        </div>
+        <div class="sec-head"><span>引擎数据校验沙盘（${passCount}/${gateKeys.length || 16} 门禁）</span><small>${rep?.ruleVersion || 'world-sim-v5'}</small></div>
         ${rep ? `
           <div class="gate-summary-grid">
             <div><span>2000 场镜像胜率</span><b>${rep.yidao.mirrorWinRateA}%</b></div>
@@ -188,7 +245,7 @@ function renderCodexVerifyTab(st) {
             <div><span>莽夫 / 贪客</span><b>${rep.worldSim.archetypeSummary.reckless_raider.roiPct}% / ${rep.worldSim.archetypeSummary.greedy_looter.roiPct}%</b></div>
           </div>
         ` : '<p class="empty-note">正在读取校验数据…</p>'}
-        <button type="button" class="mini full-w" id="btn-run-live-sim">现场实跑 24 局活世界演化抽检</button>
+        <button type="button" class="mini full-w mt-8" id="btn-run-live-sim">现场实跑 24 局活世界演化抽检</button>
         ${live ? `
           <p class="live-sim-out">
             实时抽检 ${live.games} 局（耗时 ${live.ms}ms）：均衡守界 <b>${live.balDef}%</b>（均净利 ${live.balProfit} 亿）｜豪赌裸奔守界 <b>${live.greedyDef}%</b>（均净利 ${live.greedyProfit} 亿）
@@ -225,7 +282,7 @@ function renderCodexDrawer(st) {
     `;
   } else if (tab === 'ecology') {
     body = `
-      <div class="res-group-title">四大世界生态（仅耗大宗库存，0 稀缺）</div>
+      <div class="sec-head"><span>四大世界生态</span><small>仅耗大宗库存 · 0 稀缺</small></div>
       <div class="codex-list">
         ${WORLD_ECOLOGIES.map((e) => `
           <div class="codex-card">
@@ -235,7 +292,7 @@ function renderCodexDrawer(st) {
           </div>
         `).join('')}
       </div>
-      <div class="res-group-title">六大相连山河疆域</div>
+      <div class="sec-head"><span>六大相连山河疆域</span><small>各有灵脉与特产</small></div>
       <div class="codex-list">
         ${REGIONS.map((r) => `
           <div class="codex-card">
@@ -309,7 +366,7 @@ function renderAvatarDrawer(st) {
         <button type="button" class="mini" data-close-drawer>完成</button>
       </div>
       <div class="modal-body">
-        <div class="res-group-title">① 择八大化身流派（2 列完整展示）</div>
+        <div class="sec-head"><span>① 择八大化身流派</span><small>2 列完整展示</small></div>
         <div class="style-grid-2">
           ${COMBAT_STYLES.map((s) => `
             <button type="button" class="style-card ${curStyleId === s.id ? 'is-active' : ''}" data-av-style="${s.id}">
@@ -319,20 +376,20 @@ function renderAvatarDrawer(st) {
           `).join('')}
         </div>
 
-        <div class="res-group-title">② 排 4 招出招顺序（点击切换该位招式）</div>
+        <div class="sec-head"><span>② 排 4 招出招顺序</span><small>点击切换该位招式</small></div>
         <div class="slot-editor-grid">
           ${curSlots.map((mvId, idx) => {
             const mv = MOVES[mvId] || MOVES.basic;
             return `
               <button type="button" class="slot-edit-btn" data-cycle-slot="${idx}">
-                <small>第 ${idx + 1} 招${curFeint === idx ? ' · 藏杀招' : ''}</small>
+                <small>第 ${idx + 1} 招${curFeint === idx ? ' · 藏招' : ''}</small>
                 <b>${escHtml(mv.name)}</b>
               </button>
             `;
           }).join('')}
         </div>
 
-        <div class="res-group-title">③ 暗藏杀招位与假架势</div>
+        <div class="sec-head"><span>③ 暗藏杀招位与假架势</span><small>迷惑对手拆招判断</small></div>
         <div class="chip-grid cols-5">
           ${[-1, 0, 1, 2, 3].map((i) => `
             <button type="button" class="pick-chip ${curFeint === i ? 'is-active' : ''}" data-av-feint="${i}">
@@ -351,7 +408,9 @@ function renderAvatarDrawer(st) {
         ` : ''}
       </div>
       <div class="modal-foot">
-        <button type="button" class="btn btn-primary full-w" data-close-drawer>确认这套 4 招打法</button>
+        <button type="button" class="cta-gold-btn" data-close-drawer>
+          <strong>确认这套 4 招打法</strong>
+        </button>
       </div>
     </div>
   `;
@@ -400,18 +459,18 @@ function renderExtractResultDrawer(st) {
         </div>
 
         ${isExtracted && res.extractedBundle ? `
-          <div class="res-group-title">9 项催熟回流资源明细</div>
+          <div class="sec-head"><span>9 项催熟回流资源明细</span></div>
           <p class="panel-block">${escHtml(formatBundleSummary(res.extractedBundle))}</p>
         ` : ''}
 
-        <div class="res-group-title">此界终局史略（已永铭《永寂界碑》）</div>
+        <div class="sec-head"><span>此界终局史略</span><small>已永铭《永寂界碑》</small></div>
         <div class="extract-chron">
           ${world.chronicle.slice(-6).reverse().map((c) => `<p>• ${escHtml(c.text)}</p>`).join('')}
         </div>
       </div>
       <div class="modal-foot cols-2-foot">
-        <button type="button" class="btn" data-close-drawer>留看此界遗迹</button>
-        <button type="button" class="btn btn-primary" id="btn-extract-next-world">另辟下一座世界</button>
+        <button type="button" class="btn" data-close-drawer>留看遗迹</button>
+        <button type="button" class="btn btn-primary" id="btn-extract-next-world">另辟新界</button>
       </div>
     </div>
   `;
@@ -469,7 +528,8 @@ export function renderDrawerModal() {
   host.hidden = false;
   const kind = st.drawer.kind;
 
-  if (kind === 'assets') host.innerHTML = renderAssetsDrawer(st);
+  if (kind === 'menu') host.innerHTML = renderMenuDrawer(st);
+  else if (kind === 'assets') host.innerHTML = renderAssetsDrawer(st);
   else if (kind === 'codex') host.innerHTML = renderCodexDrawer(st);
   else if (kind === 'avatar') host.innerHTML = renderAvatarDrawer(st);
   else if (kind === 'confirm-reset') host.innerHTML = renderConfirmResetDrawer();
@@ -480,13 +540,32 @@ export function renderDrawerModal() {
     return;
   }
 
-  // 点击背景关闭（确认重开外）
   host.onclick = (ev) => {
     if (ev.target === host) closeDrawer();
   };
-
   host.querySelectorAll('[data-close-drawer]').forEach((btn) => {
     btn.addEventListener('click', () => closeDrawer());
+  });
+
+  // 道途菜单：切换三皮肤 & 快捷跳转
+  host.querySelectorAll('[data-pick-ui]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const ui = btn.getAttribute('data-pick-ui');
+      setTheme(ui);
+      const tObj = UI_THEMES.find((x) => x.id === ui);
+      showToast(`已切换本体皮肤：【${tObj?.desc || ui}】`, 'info');
+    });
+  });
+  host.querySelectorAll('[data-menu-go]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.getAttribute('data-menu-go');
+      if (target === 'verify') {
+        st.codexTab = 'verify';
+        openDrawer('codex');
+      } else {
+        openDrawer(target);
+      }
+    });
   });
 
   // 图鉴切换
@@ -505,7 +584,6 @@ export function renderDrawerModal() {
       notify();
     });
   });
-
   host.querySelector('#btn-launch-duel')?.addEventListener('click', () => {
     const dc = st.duelConfig;
     const sA = COMBAT_STYLE_BY_ID[dc.styleA] || COMBAT_STYLES[0];
@@ -522,12 +600,12 @@ export function renderDrawerModal() {
       session,
       title: '弈道盘 · 1v1 切磋试招',
       subtitle: `${sA.name} 对决 ${sB.name}`,
+      foeIsElder: true,
       onComplete: (res) => {
         showToast(res.winner === 'A' ? '切磋大胜！' : '惜败，可复盘调整 4 招顺序。', res.winner === 'A' ? 'gold' : 'info');
       },
     });
   });
-
   host.querySelector('#btn-run-live-sim')?.addEventListener('click', () => {
     st.liveSimSummary = runQuickLiveSim24();
     notify();
@@ -555,7 +633,6 @@ export function renderDrawerModal() {
       notify();
     });
   });
-
   host.querySelectorAll('[data-cycle-slot]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const idx = Number(btn.getAttribute('data-cycle-slot'));
@@ -565,7 +642,6 @@ export function renderDrawerModal() {
       notify();
     });
   });
-
   host.querySelectorAll('[data-av-feint]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const val = Number(btn.getAttribute('data-av-feint'));
@@ -574,7 +650,6 @@ export function renderDrawerModal() {
       notify();
     });
   });
-
   host.querySelectorAll('[data-av-tell]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const val = btn.getAttribute('data-av-tell');
