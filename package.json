@@ -1,0 +1,12 @@
+{
+  "name": "world-forge-proto",
+  "version": "1.0.0",
+  "description": "《这仙我修定了》造世界（催熟萃取与域外抢夺）+ 通用回合制脑力 PVP 弈道盘独立沙盒原型",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node scripts/test-and-sim.mjs",
+    "sim": "node scripts/test-and-sim.mjs",
+    "test:ui": "node scripts/e2e-ui-check.mjs"
+  }
+}
